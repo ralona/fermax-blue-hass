@@ -241,10 +241,13 @@ async def test_live_frame_while_ringing_wins_over_registry(hass: HomeAssistant):
                                       "RoomId": room}, "0:9%x")
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert grab.await_args.args[1:] == ("https://signaling.example:443", room, "fcm-token", "oauth")
+    assert grab.await_args.args[1:5] == ("https://signaling.example:443", room, "fcm-token", "oauth")
     entity = hass.data["image"].get_entity(image_id)
     assert await entity.async_image() == LIVE_JPEG
-    assert hass.states.get(image_id).attributes["puerta"] == "Exterior"
+    attrs = hass.states.get(image_id).attributes
+    assert attrs["puerta"] == "Exterior"
+    assert attrs["origen"] == "directo"
+    assert "segundos_tras_timbre" in attrs
     get_photo.assert_not_awaited()
 
 

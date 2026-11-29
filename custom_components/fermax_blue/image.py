@@ -49,12 +49,12 @@ class FermaxLastVisitorImage(ImageEntity):
         )
 
     @callback
-    def _handle_photo(self, device_id: str, photo: bytes, taken: datetime, door: str | None) -> None:
+    def _handle_photo(self, device_id: str, photo: bytes, taken: datetime, info: dict[str, Any]) -> None:
         if device_id != self._device_id:
             return
         self._image = photo
         self._attr_image_last_updated = taken
-        self._attr_extra_state_attributes = {"puerta": door} if door else {}
+        self._attr_extra_state_attributes = {k: v for k, v in info.items() if v is not None}
         self.async_write_ha_state()
 
     async def async_image(self) -> bytes | None:

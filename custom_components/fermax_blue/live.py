@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -24,7 +25,8 @@ LIVE_REQUIREMENTS = [
     "pymediasoup==1.5.0",
     "aiortc==1.16.0",
 ]
-SKIP_FRAMES = 3        # the first decoded frames can be grey
+MAX_FRAMES = 8         # first decoded frames can be flat grey: take the first real one
+MIN_STDDEV = 8.0       # below this the frame is (almost) uniform
 FRAME_TIMEOUT = 10.0   # s per frame
 TOTAL_TIMEOUT = 20.0   # s for the whole snapshot
 
@@ -51,19 +53,30 @@ def _import_stack() -> None:
     import socketio  # noqa: F401
 
 
-def _to_jpeg(frame: Any) -> bytes:
+def _to_jpeg(frame: Any, force: bool) -> bytes | None:
+    """JPEG of *frame*, or None if it is a flat placeholder (unless *force*)."""
+    from PIL import ImageStat
+
+    image = frame.to_image()
+    if not force and ImageStat.Stat(image.convert("L")).stddev[0] < MIN_STDDEV:
+        return None
     buffer = io.BytesIO()
-    frame.to_image().save(buffer, "JPEG", quality=90)
+    image.save(buffer, "JPEG", quality=90)
     return buffer.getvalue()
 
 
 async def async_grab_frame(
-    hass: HomeAssistant, signaling_url: str, room_id: str, fcm_token: str, oauth_token: str
+    hass: HomeAssistant, signaling_url: str, room_id: str, fcm_token: str, oauth_token: str,
+    timings: dict[str, float] | None = None,
 ) -> bytes | None:
-    """Return a JPEG from the live preview of *room_id*, or None."""
+    """Return a JPEG from the live preview of *room_id*, or None.
+
+    *timings* (optional) receives the elapsed seconds of each step, for tuning.
+    """
+    marks = timings if timings is not None else {}
     try:
         return await asyncio.wait_for(
-            _grab(hass, signaling_url, room_id, fcm_token, oauth_token), TOTAL_TIMEOUT
+            _grab(hass, signaling_url, room_id, fcm_token, oauth_token, marks), TOTAL_TIMEOUT
         )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Live snapshot for %s failed: %r", room_id, err)
@@ -71,17 +84,24 @@ async def async_grab_frame(
 
 
 async def _grab(
-    hass: HomeAssistant, signaling_url: str, room_id: str, fcm_token: str, oauth_token: str
+    hass: HomeAssistant, signaling_url: str, room_id: str, fcm_token: str, oauth_token: str,
+    marks: dict[str, float],
 ) -> bytes | None:
     import socketio
     from pymediasoup import AiortcHandler, Device
     from pymediasoup.models.transport import DtlsParameters, IceCandidate, IceParameters
     from pymediasoup.rtp_parameters import RtpCapabilities, RtpParameters
 
+    start = time.monotonic()
+
+    def mark(step: str) -> None:
+        marks[step] = round(time.monotonic() - start, 2)
+
     sio = socketio.AsyncClient(logger=False, engineio_logger=False)
     transport = None
     try:
         await sio.connect(signaling_url, transports=["websocket"])
+        mark("socket")
         joined = await sio.call("join_call", {
             "roomId": room_id,
             "appToken": fcm_token,
@@ -91,6 +111,7 @@ async def _grab(
         if not isinstance(joined, dict) or "error" in joined or not joined.get("result"):
             _LOGGER.debug("join_call refused for %s: %s", room_id, str(joined)[:200])
             return None
+        mark("sala")
         room = joined["result"]
         if not room.get("producerIdVideo"):
             return None
@@ -127,10 +148,17 @@ async def _grab(
             kind=consumed["kind"],
             rtpParameters=RtpParameters(**consumed["rtpParameters"]),
         )
-        for _ in range(SKIP_FRAMES):
-            await asyncio.wait_for(consumer.track.recv(), FRAME_TIMEOUT)
-        frame = await asyncio.wait_for(consumer.track.recv(), FRAME_TIMEOUT)
-        return await hass.async_add_executor_job(_to_jpeg, frame)
+        mark("consumo")
+        for index in range(MAX_FRAMES):
+            frame = await asyncio.wait_for(consumer.track.recv(), FRAME_TIMEOUT)
+            if index == 0:
+                mark("primer_fotograma")
+            jpeg = await hass.async_add_executor_job(_to_jpeg, frame, index == MAX_FRAMES - 1)
+            if jpeg:
+                mark("foto")
+                marks["fotogramas"] = index + 1
+                return jpeg
+        return None
     finally:
         if transport is not None:
             try:
