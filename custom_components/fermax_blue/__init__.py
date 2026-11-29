@@ -16,10 +16,11 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
 from .fermax_integration import FermaxBlueIntegration
+from .push import FermaxPushListener
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.BUTTON]
+PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.EVENT, Platform.IMAGE, Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -46,6 +47,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     
     # Store coordinator
     hass.data[DOMAIN][entry.entry_id] = coordinator
+
+    # Real-time doorbell (FCM). A failure here must not break door opening.
+    listener = FermaxPushListener(hass, integration, entry.entry_id)
+    try:
+        await listener.async_start()
+        hass.data[DOMAIN][f"{entry.entry_id}_push"] = listener
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Fermax Blue: real-time doorbell unavailable: %s", err)
     
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -57,6 +66,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id)
+        if listener := hass.data[DOMAIN].pop(f"{entry.entry_id}_push", None):
+            await listener.async_stop()
     
     return unload_ok
 

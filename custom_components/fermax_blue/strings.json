@@ -18,5 +18,30 @@
     "abort": {
       "already_configured": "Account is already configured"
     }
+  },
+  "entity": {
+    "event": {
+      "timbre": {
+        "name": "Doorbell",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "fin_llamada": "Call ended",
+              "ring": "Ring"
+            }
+          }
+        }
+      }
+    },
+    "image": {
+      "ultima_visita": {
+        "name": "Last visitor"
+      }
+    },
+    "switch": {
+      "silenciar_llamadas": {
+        "name": "Mute calls in Home Assistant"
+      }
+    }
   }
 }

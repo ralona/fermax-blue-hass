@@ -7,6 +7,9 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Easy Configuration**: Simple email/password setup through Home Assistant UI
 - **Device Discovery**: Automatically discovers your home and door devices
 - **Door Control**: Individual button entities for each door with "Open Door" action
+- **Real-time Doorbell**: Event entity fired the moment someone rings, with the door (exterior/interior)
+- **Visitor Photo**: Image entity with the panel photo of the last call
+- **Mute Calls**: Switch to stop calls reaching Home Assistant (e.g. at night)
 - **HACS Compatible**: Can be installed and updated through HACS
 
 ## Installation
@@ -66,6 +69,29 @@ automation:
         target:
           entity_id: button.main_door_open_door
 ```
+
+### Doorbell automation example
+
+```yaml
+automation:
+  - alias: "Timbre: aviso con foto"
+    triggers:
+      - trigger: state
+        entity_id: event.a32_doorbell
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
+    actions:
+      - delay: 3  # the photo arrives ~2 s after the ring
+      - action: notify.mobile_app_my_phone
+        data:
+          title: "Llaman a la puerta {{ trigger.to_state.attributes.puerta }}"
+          message: "Timbre"
+          data:
+            image: "/api/image_proxy/image.a32_last_visitor"
+```
+
+> Tip: configure the integration with a **guest user** of your installation, since Home Assistant becomes one more push destination of that user.
 
 ## Device Structure
 
