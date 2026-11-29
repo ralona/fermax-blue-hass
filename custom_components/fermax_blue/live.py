@@ -124,6 +124,10 @@ async def _grab(
             iceParameters=IceParameters(**video["iceParameters"]),
             iceCandidates=[IceCandidate(**c) for c in video["iceCandidates"]],
             dtlsParameters=DtlsParameters(**video["dtlsParameters"]),
+            # No STUN: Fermax's mediasoup is ICE-lite with public candidates, so host
+            # candidates are enough. aiortc's default (stun.l.google.com) is queried on
+            # every interface and cost ~3-4 s on a Home Assistant host (many docker NICs).
+            iceServers=[],
         )
 
         @transport.on("connect")
