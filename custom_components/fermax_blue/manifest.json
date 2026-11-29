@@ -11,7 +11,7 @@
   "requirements": [
     "firebase-messaging>=0.4.5"
   ],
-  "version": "2.2.0",
+  "version": "2.2.1",
   "loggers": [
     "firebase_messaging"
   ]
