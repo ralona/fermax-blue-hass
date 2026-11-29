@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - Unreleased
+
+### Added
+- **Real-time doorbell**: Home Assistant registers as one more app client of the account and receives calls by push (FCM) the moment someone rings (~0.1 s, measured).
+- **Doorbell event** per monitor (`event.*_doorbell`): `ring` on each call and `fin_llamada` when it ends, with the door (`puerta`: Exterior/Interior, from the Fermax door names) and `perdida` for missed calls.
+- **Last visitor image** per monitor (`image.*_last_visitor`): a frame from the **live video while it rings** (~3-4.5 s after the ring, measured), joining the call as a viewer only (never picks up or hangs up). Falls back to the panel photo of the call registry, which Fermax only publishes when the call ends (~30 s if unanswered).
+- The live-video stack (`aiortc`, `pymediasoup`, `python-socketio`) is installed when the integration starts; if it cannot be installed, everything else keeps working and the photo uses the fallback.
+- **Mute calls in Home Assistant** switch per monitor (Fermax "Do not disturb" for this client only; the monitor and phones still ring).
+
+### Notes
+- Use a guest user of your installation for Home Assistant: the integration becomes one more push destination of that user.
+- Fermax signs its pushes (`dh=…; p256ecdsa=…`); the integration decrypts them itself, avoiding the "Invalid EC key" error of `firebase-messaging`.
+
 ## [2.1.1] - 2025-01-14
 
 ### Fixed

@@ -194,3 +194,6 @@ Desktop.ini
 # Test files with credentials
 test_api.py
 test_api_standalone.py
+
+# Ingeniería inversa: capturas, APK y tokens (nunca subir)
+re/

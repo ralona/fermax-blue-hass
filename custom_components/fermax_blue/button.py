@@ -70,7 +70,6 @@ class FermaxBlueDoorButton(ButtonEntity):
             name=door_data.get("device_name", "Telefonillo"),
             manufacturer="Fermax",
             model="Blue Intercom",
-            via_device=(DOMAIN, home_info.get("id", "unknown")),
         )
 
     async def async_press(self) -> None:

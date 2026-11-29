@@ -18,5 +18,30 @@
     "abort": {
       "already_configured": "La cuenta ya está configurada"
     }
+  },
+  "entity": {
+    "event": {
+      "timbre": {
+        "name": "Timbre",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "fin_llamada": "Fin de llamada",
+              "ring": "Llamada"
+            }
+          }
+        }
+      }
+    },
+    "image": {
+      "ultima_visita": {
+        "name": "Última visita"
+      }
+    },
+    "switch": {
+      "silenciar_llamadas": {
+        "name": "Silenciar llamadas en Home Assistant"
+      }
+    }
   }
 }

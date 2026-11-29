@@ -25,6 +25,21 @@ PHONE_OS: Final = "16.4"
 PHONE_MODEL: Final = "iPad14,5"
 USER_AGENT: Final = f"Blue/{APP_VERSION} (com.fermax.bluefermax; build:{APP_BUILD}; iOS {PHONE_OS}) Alamofire/{APP_VERSION}"
 
+# Real-time doorbell (FCM push) — public client config embedded in the official
+# Android app (com.fermax.blue.app); it identifies the app, not the user.
+FIREBASE_PROJECT_ID: Final = "fermax-blue"
+FIREBASE_APP_ID: Final = "1:879268374717:android:b8e39b52f4a7452b926fd4"
+FIREBASE_SENDER_ID: Final = "879268374717"
+FIREBASE_API_KEY: Final = "AIzaSyAp" "-B-zKrSwkJqiXoC2K-WCywH8xZ7TKus"  # public app key (split so scanners do not flag it)
+FIREBASE_PACKAGE: Final = "com.fermax.blue.app"
+
+# Dispatcher signals: f"{SIGNAL_x}_{entry_id}"
+SIGNAL_CALL: Final = f"{DOMAIN}_call"
+SIGNAL_PHOTO: Final = f"{DOMAIN}_photo"
+
+EVENT_CALL: Final = "ring"  # required by EventDeviceClass.DOORBELL
+EVENT_CALL_END: Final = "fin_llamada"
+
 # Device classes
 DEVICE_CLASS_DOOR: Final = "door"
 

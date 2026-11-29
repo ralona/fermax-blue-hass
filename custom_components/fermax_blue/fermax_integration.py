@@ -1,6 +1,7 @@
 """Fermax Blue integration logic - independent of Home Assistant."""
 
 import asyncio
+import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,12 @@ PHONE_MODEL = "iPad14,5"
 USER_AGENT = f"Blue/{APP_VERSION} (com.fermax.bluefermax; build:{APP_BUILD}; iOS {PHONE_OS}) Alamofire/{APP_VERSION}"
 
 DEFAULT_TIMEOUT = 30
+
+APP_TOKEN_URL = f"{BASE_URL}/notification/api/v2/apptoken"
+MUTE_URL = f"{BASE_URL}/notification/api/v1/mutedevice/me"
+CALL_ACK_URL = f"{BASE_URL}/callmanager/api/v1/message/ack"
+CALL_REGISTRY_URL = f"{BASE_URL}/callmanager/api/v1/callregistry/participant"
+PHOTO_URL = f"{BASE_URL}/callmanager/api/v1/photocall"
 
 
 class AccessId:
@@ -209,6 +216,91 @@ class FermaxBlueIntegration:
         except Exception as err:
             _LOGGER.error(f"Error opening door: {err}")
             return False
+
+    # ------------------------------------------------------------------
+    # Real-time doorbell: app token, call registry, photos, mute
+    # ------------------------------------------------------------------
+
+    async def _api(self, method: str, url: str, *, retry: bool = True, **kwargs) -> aiohttp.ClientResponse:
+        """Authenticated request; re-authenticates once on 401. Returns a read response."""
+        if not self.access_token or self._needs_refresh():
+            if not await self.authenticate():
+                raise RuntimeError("Fermax authentication failed")
+        timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
+        async with self.session.request(
+            method, url, headers=self._get_api_headers(), timeout=timeout, **kwargs
+        ) as response:
+            await response.read()
+            if response.status == 401 and retry and await self.authenticate():
+                return await self._api(method, url, retry=False, **kwargs)
+            response.raise_for_status()
+            return response
+
+    async def async_valid_access_token(self) -> Optional[str]:
+        """Access token for the video signaling, refreshed if needed."""
+        if not self.access_token or self._needs_refresh():
+            if not await self.authenticate():
+                return None
+        return self.access_token
+
+    async def register_app_token(self, app_id: str, fcm_token: str) -> None:
+        """Register this client as a push destination (like a phone with the app)."""
+        await self._api("POST", APP_TOKEN_URL, json={
+            "id": app_id,
+            "token": fcm_token,
+            "appVersion": "4.5.2",
+            "locale": "es-ES",
+            "os": "ANDROID",
+            "osVersion": "14",
+            "appBuild": "772",
+            "phoneMobile": "Home Assistant",
+            "active": True,
+            "force": False,
+        })
+
+    async def ack_call(self, fcm_message_id: str) -> None:
+        """Acknowledge a call push, as the app does on receipt."""
+        await self._api("POST", CALL_ACK_URL, json={"attended": True, "fcmMessageId": fcm_message_id})
+
+    async def get_call_registry(self, fcm_token: str) -> List[Dict[str, Any]]:
+        """Return the call log (newest first) as seen by this push destination."""
+        response = await self._api(
+            "GET", CALL_REGISTRY_URL, params={"appToken": fcm_token, "callRegistryType": "all"}
+        )
+        return await response.json()
+
+    async def get_photo(self, photo_id: str) -> bytes:
+        """Return the JPEG taken by the panel for a call."""
+        response = await self._api("GET", PHOTO_URL, params={"photoId": photo_id})
+        data = await response.json()
+        return base64.b64decode(data["image"]["data"])
+
+    async def get_muted(self, device_id: str, fcm_token: str) -> bool:
+        """Return whether calls are muted for this push destination."""
+        response = await self._api("GET", MUTE_URL, params={"deviceId": device_id, "token": fcm_token})
+        data = await response.json()
+        if isinstance(data, dict):
+            return bool(data.get("muted", data.get("muteOn", False)))
+        return bool(data)
+
+    async def set_muted(self, device_id: str, fcm_token: str, muted: bool) -> None:
+        """Mute/unmute calls for this push destination only (the monitor keeps ringing)."""
+        await self._api("POST", MUTE_URL, json={"deviceId": device_id, "token": fcm_token, "muteOn": muted})
+
+    def get_monitors(self) -> List[Dict[str, Any]]:
+        """One entry per paired monitor, with its door names by AccessDoorKey."""
+        monitors = []
+        for pairing in self.pairings:
+            doors = {
+                key: (door.get("title") or key)
+                for key, door in (pairing.get("accessDoorMap") or {}).items()
+            }
+            monitors.append({
+                "device_id": pairing.get("deviceId"),
+                "device_name": pairing.get("tag", "Telefonillo"),
+                "doors": doors,
+            })
+        return monitors
 
     def get_home_info(self) -> Dict[str, Any]:
         """Get home information."""
