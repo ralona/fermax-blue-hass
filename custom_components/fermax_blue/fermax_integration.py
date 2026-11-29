@@ -236,6 +236,13 @@ class FermaxBlueIntegration:
             response.raise_for_status()
             return response
 
+    async def async_valid_access_token(self) -> Optional[str]:
+        """Access token for the video signaling, refreshed if needed."""
+        if not self.access_token or self._needs_refresh():
+            if not await self.authenticate():
+                return None
+        return self.access_token
+
     async def register_app_token(self, app_id: str, fcm_token: str) -> None:
         """Register this client as a push destination (like a phone with the app)."""
         await self._api("POST", APP_TOKEN_URL, json={

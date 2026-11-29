@@ -33,6 +33,7 @@ from .const import (
     SIGNAL_PHOTO,
 )
 from .fermax_integration import FermaxBlueIntegration
+from .live import async_grab_frame, async_live_available
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,6 +103,7 @@ class FermaxPushListener:
         self._client: FcmPushClient | None = None
         self._rooms: dict[str, dict[str, Any]] = {}  # RoomId -> call info, for CallEnd
         self._tasks: set[asyncio.Task] = set()
+        self.live = False  # live-video snapshot available (optional WebRTC stack)
 
     async def async_start(self) -> None:
         self._stored = await self._store.async_load() or {}
@@ -127,6 +129,10 @@ class FermaxPushListener:
         await self._store.async_save(self._stored)
         await self._client.start()
         _LOGGER.info("Fermax Blue: listening for doorbell calls")
+        self._spawn(self._enable_live())
+
+    async def _enable_live(self) -> None:
+        self.live = await async_live_available(self.hass)
 
     async def async_stop(self) -> None:
         for task in list(self._tasks):
@@ -166,6 +172,8 @@ class FermaxPushListener:
                 self._rooms[room_id] = call
             self._dispatch(EVENT_CALL, call)
             self._spawn(self._ack(persistent_id))
+            if room_id and self.live and data.get("SocketUrl"):
+                self._spawn(self._live_photo(call, data["SocketUrl"]))
             if room_id:
                 self._spawn(self._fetch_photo(call))
         elif kind == "CallEnd":
@@ -204,6 +212,25 @@ class FermaxPushListener:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not ack Fermax call push: %s", err)
 
+    @callback
+    def _send_photo(self, call: dict[str, Any], photo: bytes, taken: datetime | None, source: str) -> None:
+        if call.get("photo_source") == "live":
+            return  # keep the photo taken while ringing
+        call["photo_source"] = source
+        async_dispatcher_send(
+            self.hass, f"{SIGNAL_PHOTO}_{self.entry_id}", call["device_id"], photo,
+            taken or datetime.now(timezone.utc), call.get("door"),
+        )
+
+    async def _live_photo(self, call: dict[str, Any], signaling_url: str) -> None:
+        """Frame from the live preview, ~3-4 s after the ring."""
+        token = await self.integration.async_valid_access_token()
+        if not token:
+            return
+        photo = await async_grab_frame(self.hass, signaling_url, call["room_id"], self.fcm_token, token)
+        if photo:
+            self._send_photo(call, photo, datetime.now(timezone.utc), "live")
+
     async def _fetch_photo(self, call: dict[str, Any]) -> None:
         """Wait for the photo of *this* call (matched by RoomId, never another call's)."""
         deadline = call["received"] + timedelta(seconds=CALL_MAX_SECONDS)
@@ -218,12 +245,11 @@ class FermaxPushListener:
                     continue  # ended: switch to fast polling
                 except TimeoutError:
                     pass
+            if call.get("photo_source") == "live":
+                break  # the live frame already arrived
             photo, taken = await self._photo_for_room(call["room_id"])
             if photo:
-                async_dispatcher_send(
-                    self.hass, f"{SIGNAL_PHOTO}_{self.entry_id}", call["device_id"], photo,
-                    taken, call.get("door"),
-                )
+                self._send_photo(call, photo, taken, "registry")
                 break
         else:
             _LOGGER.info("No photo found for call %s", call["room_id"])

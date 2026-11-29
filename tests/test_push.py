@@ -88,13 +88,14 @@ class FakePushClient:
         self.callback({"data": data}, persistent_id, None)
 
 
-async def _setup(hass: HomeAssistant):
+async def _setup(hass: HomeAssistant, live: bool = False):
     api = MagicMock()
     api.access_token = "token"
     api.pairings = PAIRINGS
     entry = MockConfigEntry(domain=DOMAIN, data={"email": "a@b.c", "password": "x"}, unique_id="a@b.c")
     entry.add_to_hass(hass)
     with patch("custom_components.fermax_blue.push.FcmPushClient", FakePushClient), \
+         patch("custom_components.fermax_blue.push.async_live_available", AsyncMock(return_value=live)), \
          patch("custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration.authenticate",
                AsyncMock(return_value=True)), \
          patch("custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration.get_pairings",
@@ -110,7 +111,7 @@ async def _setup(hass: HomeAssistant):
                 return True
             with patch(f"{integration_cls}.update_data", _update):
                 assert await hass.config_entries.async_setup(entry.entry_id)
-                await hass.async_block_till_done()
+                await hass.async_block_till_done(wait_background_tasks=True)
     return entry, register
 
 
@@ -211,3 +212,61 @@ async def test_call_end_keeps_door_without_room_id(hass: HomeAssistant):
     state = hass.states.get(event_id)
     assert state.attributes["event_type"] == "fin_llamada"
     assert state.attributes["puerta"] == "Interior"
+
+
+LIVE_JPEG = b"\xff\xd8\xff\xe0live-frame"
+
+
+async def test_live_frame_while_ringing_wins_over_registry(hass: HomeAssistant):
+    """The live preview frame (~3 s) is shown and the later registry photo does not replace it."""
+    await _setup(hass, live=True)
+    image_id = next(s.entity_id for s in hass.states.async_all("image"))
+    integration_cls = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
+    room = f"{MONITOR}_444"
+    registry = [{"roomId": room, "deviceId": MONITOR,
+                 "callInstant": datetime.now(timezone.utc).isoformat(), "photoId": "p"}]
+    with patch(f"{integration_cls}.ack_call", AsyncMock()), \
+         patch(f"{integration_cls}.async_valid_access_token", AsyncMock(return_value="oauth")), \
+         patch(f"{integration_cls}.get_call_registry", AsyncMock(return_value=registry)), \
+         patch(f"{integration_cls}.get_photo", AsyncMock(return_value=JPEG)) as get_photo, \
+         patch("custom_components.fermax_blue.push.async_grab_frame",
+               AsyncMock(return_value=LIVE_JPEG)) as grab, \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_AFTER_END", 0):
+        FakePushClient.instance.push({"FermaxNotificationType": "Call", "DeviceId": MONITOR,
+                                      "AccessDoorKey": "GENERAL", "RoomId": room,
+                                      "SocketUrl": "https://signaling.example:443"})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        FakePushClient.instance.push({"FermaxNotificationType": "CallEnd", "DeviceId": MONITOR,
+                                      "RoomId": room}, "0:9%x")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert grab.await_args.args[1:] == ("https://signaling.example:443", room, "fcm-token", "oauth")
+    entity = hass.data["image"].get_entity(image_id)
+    assert await entity.async_image() == LIVE_JPEG
+    assert hass.states.get(image_id).attributes["puerta"] == "Exterior"
+    get_photo.assert_not_awaited()
+
+
+async def test_registry_photo_when_live_video_fails(hass: HomeAssistant):
+    await _setup(hass, live=True)
+    image_id = next(s.entity_id for s in hass.states.async_all("image"))
+    integration_cls = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
+    room = f"{MONITOR}_555"
+    registry = [{"roomId": room, "deviceId": MONITOR,
+                 "callInstant": datetime.now(timezone.utc).isoformat(), "photoId": "p"}]
+    with patch(f"{integration_cls}.ack_call", AsyncMock()), \
+         patch(f"{integration_cls}.async_valid_access_token", AsyncMock(return_value="oauth")), \
+         patch(f"{integration_cls}.get_call_registry", AsyncMock(return_value=registry)), \
+         patch(f"{integration_cls}.get_photo", AsyncMock(return_value=JPEG)), \
+         patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_AFTER_END", 0):
+        FakePushClient.instance.push({"FermaxNotificationType": "Call", "DeviceId": MONITOR,
+                                      "AccessDoorKey": "ZERO", "RoomId": room,
+                                      "SocketUrl": "https://signaling.example:443"})
+        FakePushClient.instance.push({"FermaxNotificationType": "CallEnd", "DeviceId": MONITOR,
+                                      "RoomId": room}, "0:10%x")
+        await hass.async_block_till_done(wait_background_tasks=True)
+    entity = hass.data["image"].get_entity(image_id)
+    assert await entity.async_image() == JPEG
