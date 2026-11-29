@@ -77,7 +77,7 @@ automation:
   - alias: "Timbre: aviso con foto"
     triggers:
       - trigger: state
-        entity_id: event.a32_doorbell
+        entity_id: event.a32_timbre
     conditions:
       - condition: template
         value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
@@ -88,7 +88,7 @@ automation:
           title: "Llaman a la puerta {{ trigger.to_state.attributes.puerta }}"
           message: "Timbre"
           data:
-            image: "/api/image_proxy/image.a32_last_visitor"
+            image: "/api/image_proxy/image.a32_ultima_visita"
 ```
 
 > Tip: configure the integration with a **guest user** of your installation, since Home Assistant becomes one more push destination of that user.
