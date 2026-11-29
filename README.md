@@ -8,7 +8,7 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Device Discovery**: Automatically discovers your home and door devices
 - **Door Control**: Individual button entities for each door with "Open Door" action
 - **Real-time Doorbell**: Event entity fired the moment someone rings, with the door (exterior/interior)
-- **Visitor Photo**: Image entity with the panel photo of the last call
+- **Visitor Photo**: Image entity with a frame of the live video, ~3-4 s after the ring
 - **Mute Calls**: Switch to stop calls reaching Home Assistant (e.g. at night)
 - **HACS Compatible**: Can be installed and updated through HACS
 
@@ -70,26 +70,118 @@ automation:
           entity_id: button.main_door_open_door
 ```
 
-### Doorbell automation example
+### Doorbell entities (v2.2.0+)
+
+Each monitor gets these entities (IDs shown for an English install with a monitor named `A32`; in Spanish they are `event.a32_timbre`, `image.a32_ultima_visita`…):
+
+| Entity | What it does |
+|---|---|
+| `event.a32_doorbell` | Fires **the moment someone rings** (`ring`) and when the call ends (`fin_llamada`). Attributes: `puerta` (door name, e.g. Exterior/Interior), `clave_puerta` (door key: `GENERAL`, `ZERO`…), `id_llamada` and, on `fin_llamada`, `perdida` (missed). |
+| `image.a32_last_visitor` | Photo of the visitor taken from the **live video while it rings** (~3-4 s after the ring). Attributes: `puerta`, `origen` (`directo` or `registro`), `segundos_tras_timbre`. |
+| `switch.a32_mute_calls_in_home_assistant` | Stops calls reaching Home Assistant (e.g. at night). The monitor and phones keep ringing. |
+| `button.a32_<door>_open_door` | Opens that door. |
+
+### Example: doorbell notification with photo and "Open door" button
+
+Sends a notification to your phone **as soon as someone rings**, with the door they are calling from, updates it with the photo a few seconds later (without ringing again), and adds a button that opens **the door that is ringing**.
+
+1. Go to **Settings → Automations & Scenes → Create automation → ⋮ → Edit in YAML** and paste the automation below.
+2. Replace `notify.mobile_app_my_phone` with your phone's notify action (**Developer tools → Actions**, search `notify.mobile_app`).
+3. Check the entity IDs of your monitor and doors (**Settings → Devices & services → Fermax Blue**) and adapt the `doors` map: each `AccessDoorKey` (`GENERAL`, `ZERO`…) points to the button of that door.
 
 ```yaml
-automation:
-  - alias: "Timbre: aviso con foto"
-    triggers:
-      - trigger: state
-        entity_id: event.a32_timbre
-    conditions:
-      - condition: template
-        value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
-    actions:
-      - delay: 3  # the photo arrives ~2 s after the ring
-      - action: notify.mobile_app_my_phone
-        data:
-          title: "Llaman a la puerta {{ trigger.to_state.attributes.puerta }}"
-          message: "Timbre"
-          data:
-            image: "/api/image_proxy/image.a32_ultima_visita"
+alias: "Doorbell: notification with photo and open door"
+mode: parallel
+triggers:
+  - trigger: state
+    entity_id: event.a32_doorbell
+    not_from: unavailable
+    id: ring
+  - trigger: event
+    event_type: mobile_app_notification_action
+    id: open
+actions:
+  - choose:
+      # 1) Someone rings: notify at once, then add the photo
+      - conditions:
+          - condition: trigger
+            id: ring
+          - condition: template
+            value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
+        sequence:
+          - variables:
+              doors:  # AccessDoorKey -> button that opens that door
+                GENERAL: button.a32_exterior_open_door
+                ZERO: button.a32_interior_open_door
+              started: "{{ now().timestamp() }}"
+              door: "{{ trigger.to_state.attributes.puerta | default('unknown') }}"
+              button: "{{ doors.get(trigger.to_state.attributes.clave_puerta, '') }}"
+              title: "🔔 Someone at the {{ door | lower }} door"
+              message: "{{ now().strftime('%H:%M:%S') }}"
+              buttons: >-
+                {{ [{'action': 'FERMAX_OPEN:' ~ button, 'title': 'Open ' ~ (door | lower)}]
+                   if button else [] }}
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "{{ title }}"
+              message: "{{ message }}"
+              data:
+                tag: fermax_a32
+                channel: Doorbell
+                importance: high
+                priority: high
+                ttl: 0
+                actions: "{{ buttons }}"
+          # Wait for the photo of this call (live video, ~3-4 s)
+          - wait_template: >-
+              {{ states('image.a32_last_visitor') not in ['unknown', 'unavailable']
+                 and as_timestamp(states('image.a32_last_visitor'), 0) > started | float - 10 }}
+            timeout: 45
+            continue_on_timeout: false
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "{{ title }}"
+              message: "{{ message }}"
+              data:
+                tag: fermax_a32  # same tag: replaces the first notification
+                channel: Doorbell
+                importance: high
+                priority: high
+                ttl: 0
+                alert_once: true  # do not ring again
+                actions: "{{ buttons }}"
+                image: "/api/image_proxy/image.a32_last_visitor?t={{ now().timestamp() | int }}"
+
+      # 2) "Open" pressed in the notification: open that door
+      - conditions:
+          - condition: trigger
+            id: open
+          - condition: template  # only these buttons can be pressed
+            value_template: >-
+              {{ trigger.event.data.action in [
+                   'FERMAX_OPEN:button.a32_exterior_open_door',
+                   'FERMAX_OPEN:button.a32_interior_open_door'] }}
+        sequence:
+          - variables:
+              button: "{{ trigger.event.data.action.split(':', 1)[1] }}"
+          - action: button.press
+            target:
+              entity_id: "{{ button }}"
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "🚪 Door opened"
+              message: "{{ state_attr(button, 'friendly_name') }} · {{ now().strftime('%H:%M:%S') }}"
+              data:
+                tag: fermax_a32
+                channel: Doorbell
+                alert_once: true
 ```
+
+Notes:
+- **Several monitors:** add their `event.*_doorbell` to the trigger and use `{{ trigger.entity_id }}` to pick the matching image, buttons and `tag`.
+- **Security:** the allow-list in the second branch means the notification can only press the door buttons you list there.
+- **Lock screen:** Android lets you press notification buttons on the lock screen. If you prefer to unlock first, set it on the notification channel (*Doorbell*) in Android settings.
+- The photo arrives ~3-4 s after the ring. If live video is not available on your system, it arrives when the call ends (the integration falls back to the call log photo).
 
 > Tip: configure the integration with a **guest user** of your installation, since Home Assistant becomes one more push destination of that user.
 
