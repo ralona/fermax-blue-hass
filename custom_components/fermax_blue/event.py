@@ -49,7 +49,11 @@ class FermaxDoorbellEvent(EventEntity):
     def _handle_call(self, event_type: str, call: dict[str, Any]) -> None:
         if call.get("device_id") != self._device_id:
             return
-        attributes = {"puerta": call.get("door"), "clave_puerta": call.get("door_key")}
+        attributes = {
+            "puerta": call.get("door"),
+            "clave_puerta": call.get("door_key"),
+            "id_llamada": call.get("room_id"),
+        }
         if event_type == EVENT_CALL_END:
             attributes["perdida"] = call.get("missed", False)
         self._trigger_event(event_type, {k: v for k, v in attributes.items() if v is not None})

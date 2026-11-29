@@ -36,8 +36,13 @@ from .fermax_integration import FermaxBlueIntegration
 
 _LOGGER = logging.getLogger(__name__)
 
-PHOTO_POLL_INTERVAL = 1.5  # s
-PHOTO_POLL_ATTEMPTS = 10   # ~15 s; the photo is usually ready after 2-4 s
+# Fermax adds the call (and its photo) to the call registry only when the call
+# ends: ~30 s later if nobody answers, or when it is hung up. So the photo task
+# polls slowly while the call rings and fast right after the CallEnd push.
+PHOTO_POLL_INTERVAL = 3.0       # s, while ringing
+PHOTO_POLL_AFTER_END = 1.5      # s, after CallEnd
+PHOTO_ATTEMPTS_AFTER_END = 10   # ~15 s
+CALL_MAX_SECONDS = 150          # GlobalTimeout (120 s) + margin
 SENSITIVE_KEYS = {"FermaxToken", "fermaxOauthToken", "appToken", "token"}
 
 
@@ -154,16 +159,34 @@ class FermaxPushListener:
                 "door": self._door_name(device_id, data.get("AccessDoorKey")),
                 "room_id": room_id,
                 "received": datetime.now(timezone.utc),
+                "ended": asyncio.Event(),
             }
+            self._forget_old_calls()
             if room_id:
                 self._rooms[room_id] = call
             self._dispatch(EVENT_CALL, call)
             self._spawn(self._ack(persistent_id))
-            self._spawn(self._fetch_photo(call))
+            if room_id:
+                self._spawn(self._fetch_photo(call))
         elif kind == "CallEnd":
-            call = dict(self._rooms.pop(room_id, {"device_id": device_id, "room_id": room_id}))
+            ring = self._rooms.pop(room_id, None) if room_id else None
+            if ring is None and (ring := self._last_ring(device_id)):
+                self._rooms.pop(ring["room_id"], None)
+            if ring:
+                ring["ended"].set()  # the registry entry (and photo) shows up now
+            call = dict(ring or {"device_id": device_id, "room_id": room_id})
             call["missed"] = "missed" in str(data.get("NotificationTitleLocKey", ""))
             self._dispatch(EVENT_CALL_END, call)
+
+    def _last_ring(self, device_id: str | None) -> dict[str, Any] | None:
+        """Newest ring of that monitor still in progress (if CallEnd lacks/changes RoomId)."""
+        rings = [c for c in self._rooms.values() if c["device_id"] == device_id]
+        return max(rings, key=lambda c: c["received"]) if rings else None
+
+    def _forget_old_calls(self) -> None:
+        limit = datetime.now(timezone.utc) - timedelta(seconds=CALL_MAX_SECONDS)
+        for room_id in [r for r, c in self._rooms.items() if c["received"] < limit]:
+            self._rooms.pop(room_id, None)
 
     def _door_name(self, device_id: str | None, door_key: str | None) -> str | None:
         for monitor in self.integration.get_monitors():
@@ -182,31 +205,38 @@ class FermaxPushListener:
             _LOGGER.debug("Could not ack Fermax call push: %s", err)
 
     async def _fetch_photo(self, call: dict[str, Any]) -> None:
-        """Poll the call registry until the panel photo of *this* call is available."""
-        since = call["received"] - timedelta(seconds=60)
-        for _ in range(PHOTO_POLL_ATTEMPTS):
-            await asyncio.sleep(PHOTO_POLL_INTERVAL)
-            try:
-                registry = await self.integration.get_call_registry(self.fcm_token)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Call registry not available yet: %s", err)
-                continue
-            entry = next((c for c in registry if call["room_id"] and c.get("roomId") == call["room_id"]), None)
-            if entry is None:  # fall back to the newest call of that monitor
-                entry = next((c for c in registry if c.get("deviceId") == call["device_id"]
-                              and _parse(c.get("callInstant")) >= since), None)
-            if entry and entry.get("photoId"):
+        """Wait for the photo of *this* call (matched by RoomId, never another call's)."""
+        deadline = call["received"] + timedelta(seconds=CALL_MAX_SECONDS)
+        attempts_after_end = 0
+        while datetime.now(timezone.utc) < deadline and attempts_after_end < PHOTO_ATTEMPTS_AFTER_END:
+            if call["ended"].is_set():
+                attempts_after_end += 1
+                await asyncio.sleep(PHOTO_POLL_AFTER_END)
+            else:
                 try:
-                    photo = await self.integration.get_photo(entry["photoId"])
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Photo not available yet: %s", err)
-                    continue
+                    await asyncio.wait_for(call["ended"].wait(), PHOTO_POLL_INTERVAL)
+                    continue  # ended: switch to fast polling
+                except TimeoutError:
+                    pass
+            photo, taken = await self._photo_for_room(call["room_id"])
+            if photo:
                 async_dispatcher_send(
                     self.hass, f"{SIGNAL_PHOTO}_{self.entry_id}", call["device_id"], photo,
-                    _parse(entry.get("callInstant")), call.get("door"),
+                    taken, call.get("door"),
                 )
-                return
-        _LOGGER.info("No photo found for call %s", call.get("room_id"))
+                break
+        else:
+            _LOGGER.info("No photo found for call %s", call["room_id"])
+
+    async def _photo_for_room(self, room_id: str) -> tuple[bytes | None, datetime | None]:
+        try:
+            registry = await self.integration.get_call_registry(self.fcm_token)
+            entry = next((c for c in registry if c.get("roomId") == room_id), None)
+            if entry and entry.get("photoId"):
+                return await self.integration.get_photo(entry["photoId"]), _parse(entry.get("callInstant"))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Photo for %s not available yet: %s", room_id, err)
+        return None, None
 
 
 def _parse(value: str | None) -> datetime:

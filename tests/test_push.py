@@ -127,7 +127,8 @@ async def test_ring_fires_event_with_door_and_then_photo(hass: HomeAssistant):
     with patch(f"{integration_cls}.ack_call", AsyncMock()) as ack, \
          patch(f"{integration_cls}.get_call_registry", AsyncMock(return_value=registry)), \
          patch(f"{integration_cls}.get_photo", AsyncMock(return_value=JPEG)), \
-         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0):
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_AFTER_END", 0):
         FakePushClient.instance.push({
             "FermaxNotificationType": "Call", "DeviceId": MONITOR, "CallAs": MONITOR,
             "AccessDoorKey": "GENERAL", "RoomId": f"{MONITOR}_1795980087411",
@@ -139,7 +140,9 @@ async def test_ring_fires_event_with_door_and_then_photo(hass: HomeAssistant):
         assert state.attributes["event_type"] == "ring"
         assert state.attributes["puerta"] == "Exterior"
         assert state.attributes["clave_puerta"] == "GENERAL"
+        assert state.attributes["id_llamada"] == f"{MONITOR}_1795980087411"
         ack.assert_awaited_once_with("0:1%abc")
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         image = hass.states.get(image_id)
         assert image.attributes.get("puerta") == "Exterior"
@@ -169,3 +172,42 @@ async def test_mute_switch(hass: HomeAssistant):
         await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id}, blocking=True)
     set_muted.assert_awaited_once_with(MONITOR, "fcm-token", True)
     assert hass.states.get(switch_id).state == "on"
+
+
+async def test_photo_never_taken_from_another_call(hass: HomeAssistant):
+    """Seen live: the registry only lists a call once it ends; never show the previous one."""
+    await _setup(hass)
+    image_id = next(s.entity_id for s in hass.states.async_all("image"))
+    integration_cls = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
+    other_call = [{"roomId": f"{MONITOR}_111", "deviceId": MONITOR,
+                   "callInstant": datetime.now(timezone.utc).isoformat(), "photoId": "old"}]
+    with patch(f"{integration_cls}.ack_call", AsyncMock()), \
+         patch(f"{integration_cls}.get_call_registry", AsyncMock(return_value=other_call)), \
+         patch(f"{integration_cls}.get_photo", AsyncMock(return_value=JPEG)) as get_photo, \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_AFTER_END", 0):
+        FakePushClient.instance.push({"FermaxNotificationType": "Call", "DeviceId": MONITOR,
+                                      "AccessDoorKey": "ZERO", "RoomId": f"{MONITOR}_222"})
+        FakePushClient.instance.push({"FermaxNotificationType": "CallEnd", "DeviceId": MONITOR,
+                                      "RoomId": f"{MONITOR}_222"}, "0:2%x")
+        await hass.async_block_till_done(wait_background_tasks=True)
+    get_photo.assert_not_awaited()
+    assert hass.states.get(image_id).state == "unknown"
+
+
+async def test_call_end_keeps_door_without_room_id(hass: HomeAssistant):
+    await _setup(hass)
+    event_id = next(s.entity_id for s in hass.states.async_all("event"))
+    integration_cls = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
+    with patch(f"{integration_cls}.ack_call", AsyncMock()), \
+         patch(f"{integration_cls}.get_call_registry", AsyncMock(return_value=[])), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_INTERVAL", 0), \
+         patch("custom_components.fermax_blue.push.PHOTO_POLL_AFTER_END", 0):
+        FakePushClient.instance.push({"FermaxNotificationType": "Call", "DeviceId": MONITOR,
+                                      "AccessDoorKey": "ZERO", "RoomId": f"{MONITOR}_333"})
+        FakePushClient.instance.push({"FermaxNotificationType": "CallEnd", "DeviceId": MONITOR,
+                                      "NotificationTitleLocKey": "notification_call_missed_title"}, "0:3%x")
+        await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(event_id)
+    assert state.attributes["event_type"] == "fin_llamada"
+    assert state.attributes["puerta"] == "Interior"
