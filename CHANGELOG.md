@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Integration icon**: `brand/icon.png` (256×256) with the Fermax Blue icon. Home Assistant 2026.12 shows it in Settings → Devices & services without waiting for the brands repository; older versions ignore it.
+
 ## [2.2.1] - 2026-11-30
 
 ### Fixed
