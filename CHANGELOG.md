@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - If the push connection fails at startup, the integration retries after 2 minutes.
 
+### Fixed
+- **Call delay** (beta.2): the audio to the viewer and to the panel no longer falls behind during the call. Every short stall of Home Assistant used to add delay that never went away (5-10 s after a minute, measured in a simulation: +0.8 s per 0.8 s stall). Now silence goes out on time while the panel says nothing, and audio that piled up is dropped, so the delay stays around 0.1 s.
+
 ### Notes
 - The live call code is adapted from [bvis/fermax-blue-hass](https://github.com/bvis/fermax-blue-hass) (MIT); see `THIRD_PARTY_NOTICES.md`.
 

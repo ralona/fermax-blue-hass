@@ -69,8 +69,13 @@ AUDIO_RATE = 48000
 AUDIO_SAMPLES = 960  # 20 ms
 ECHO_TAIL_SECONDS = 0.6  # the message still echoes a little after it ends (local)
 SPEAKER_READY_SECONDS = 3.0  # after pickup, before a message can be heard (local)
-# How long the switchable track waits for a live source before sending silence
-SOURCE_TIMEOUT = 0.2
+# How long past its due time the switchable track waits for a live source
+# before sending silence: covers network jitter without falling behind (local)
+LIVE_SLACK = 0.04
+# Most audio a live source may have waiting (s). After a stall of the event
+# loop or a burst from the network the older audio is dropped: otherwise the
+# real-time output never catches up and every stall adds delay for good (local)
+MAX_LIVE_BACKLOG = 0.1
 # UDP receive buffer for the media sockets. The kernel default (~200 KB)
 # overflows when the event loop stalls under encoder load and the panel audio
 # gets dropped before we ever see it; 4 MB absorbs stalls of a few seconds.
@@ -80,9 +85,6 @@ UDP_RCVBUF = 4 * 1024 * 1024
 # packets, so media falls behind real time without losing anything; reading
 # until the socket is empty decouples the media rate from the loop rate.
 DATAGRAMS_PER_WAKEUP = 64
-# Longest hole in a live source that is filled with silence (samples at AUDIO_RATE);
-# beyond it the timeline is re-anchored instead of bursting silence
-MAX_GAP_FILL = 2 * AUDIO_RATE
 DEFAULT_SIGNALING_URL = "https://signaling-pro-duoxme.fermax.io"
 
 
@@ -439,9 +441,15 @@ def _create_switchable_audio_track(gain: Callable[[], float] | None = None) -> A
     decoded Opus stereo, the panel audio as 8 kHz PCMA) leaves the track as
     48 kHz mono s16 frames of 20 ms on one continuous timeline. aiortc's
     encoders build their resampler from the first frame and reject any later
-    change of format, so the switching has to be invisible to them. Holes in
-    a live source (lost packets, silence suppression) are filled with silence
-    so the audio keeps real-time pacing instead of being squeezed together.
+    change of format, so the switching has to be invisible to them.
+
+    Frames leave in real time. When a live source (panel audio, viewer
+    microphone) has nothing at a frame's due time, silence goes out instead;
+    when it has fallen behind, its older audio is dropped. The delay of a live
+    source therefore stays below ``MAX_LIVE_BACKLOG`` plus the network jitter,
+    whatever stalls happen during the call (local change: upstream filled
+    holes with silence afterwards, and with real-time pacing that delay never
+    went away).
     """
     from collections import deque
     from fractions import Fraction
@@ -465,38 +473,42 @@ def _create_switchable_audio_track(gain: Callable[[], float] | None = None) -> A
             self._resampler: Any = None
             self._resampler_key: tuple[str, str, int] | None = None
             self._pending: deque[Any] = deque()
-            # (source seconds, our position) when the current source started
-            self._anchor: tuple[float, int] | None = None
             # Wall clock of pts 0: frames leave in real time. aiortc sends
             # whatever recv() returns at once, so a file source (all frames
             # ready) would go out in a burst the panel drops (local fix)
             self._clock: float | None = None
+            self.dropped_seconds = 0.0  # live audio dropped to stay in real time
 
         def set_source(self, player_track: Any) -> None:
             self._source = player_track
-            self._anchor = None
+            self._pending.clear()
 
-        def _fill_gap(self, frame: Any) -> None:
-            pts = getattr(frame, "pts", None)
-            rate = getattr(frame, "sample_rate", None)
-            if pts is None or not rate:
+        def _live_queue(self) -> Any:
+            """The waiting frames of a live source (aiortc tracks), None for a file."""
+            queue = getattr(self._source, "_queue", None)
+            return queue if queue is not None and hasattr(queue, "get_nowait") else None
+
+        def _drop_backlog(self) -> None:
+            """Keep at most MAX_LIVE_BACKLOG of a live source waiting: drop the oldest."""
+            queue = self._live_queue()
+            if queue is None:
                 return
-            time_base = getattr(frame, "time_base", None)
-            seconds = float(pts * time_base) if time_base else pts / rate
-            position = self._pts + len(self._pending) * AUDIO_SAMPLES
-            if self._anchor is None:
-                self._anchor = (seconds, position)
-                return
-            gap = self._anchor[1] + int((seconds - self._anchor[0]) * AUDIO_RATE) - position
-            if gap > MAX_GAP_FILL:
-                self._anchor = (seconds, position)
-                return
-            while gap >= AUDIO_SAMPLES:
-                self._pending.append(_silence())
-                gap -= AUDIO_SAMPLES
+            keep = max(1, int(MAX_LIVE_BACKLOG * AUDIO_RATE / AUDIO_SAMPLES))
+            dropped = 0
+            while len(self._pending) + queue.qsize() > keep and self._pending:
+                self._pending.popleft()
+                dropped += 1
+            while queue.qsize() > keep:
+                item = queue.get_nowait()
+                if item is None:  # end of the source: leave it for recv()
+                    queue.put_nowait(None)
+                    break
+                dropped += 1
+            if dropped:
+                self.dropped_seconds += dropped * AUDIO_SAMPLES / AUDIO_RATE
+                _LOGGER.debug("Live audio %d frames behind: dropped to catch up", dropped)
 
         def _normalize(self, frame: Any) -> None:
-            self._fill_gap(frame)
             key = (frame.format.name, frame.layout.name, frame.sample_rate)
             if key != self._resampler_key:
                 self._resampler = av.AudioResampler(
@@ -536,11 +548,19 @@ def _create_switchable_audio_track(gain: Callable[[], float] | None = None) -> A
                 await asyncio.sleep(delay)
 
         async def recv(self) -> Any:
+            if self._clock is None:
+                self._clock = time.monotonic() - self._pts / AUDIO_RATE
+            self._drop_backlog()
             while self._source and not self._pending:
+                # A live source may go quiet without ending (silence
+                # suppression, lost packets): wait until this frame is due,
+                # then send silence instead of falling behind
+                due = self._clock + self._pts / AUDIO_RATE + LIVE_SLACK
                 try:
-                    # A live source (viewer microphone) may go quiet without
-                    # ending; keep it and fill the gap with silence
-                    frame = await asyncio.wait_for(self._source.recv(), SOURCE_TIMEOUT)
+                    # wait_for(…, 0) fails even with a frame ready: give it a tick
+                    frame = await asyncio.wait_for(
+                        self._source.recv(), max(0.002, due - time.monotonic())
+                    )
                 except TimeoutError:
                     break
                 except Exception:
