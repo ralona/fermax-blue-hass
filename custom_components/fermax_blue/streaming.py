@@ -1,5 +1,5 @@
 # Adaptado de bvis/fermax-blue-hass (590f1b7, licencia MIT, Copyright (c) 2026 bvis).
-# Ver THIRD_PARTY_NOTICES.md. Cambios locales: la pista de audio saliente marca el ritmo real admite ganancia con limitador y entrega el audio de la placa para transcribirlo.
+# Ver THIRD_PARTY_NOTICES.md. Cambios locales: la pista de audio saliente marca el ritmo real admite ganancia con limitador entrega el audio de la placa para transcribirlo y espera a que la placa abra el altavoz.
 """Mediasoup video streaming client for Fermax Blue.
 
 Connects to the Fermax signaling server via Socket.IO, negotiates
@@ -67,6 +67,7 @@ _PYMEDIASOUP_PATCHED = False
 # Producer audio format: what the switchable track always emits
 AUDIO_RATE = 48000
 AUDIO_SAMPLES = 960  # 20 ms
+SPEAKER_READY_SECONDS = 3.0  # after pickup, before a message can be heard (local)
 # How long the switchable track waits for a live source before sending silence
 SOURCE_TIMEOUT = 0.2
 # UDP receive buffer for the media sockets. The kernel default (~200 KB)
@@ -1057,6 +1058,7 @@ class FermaxStreamSession:
                 _LOGGER.exception("Pickup failed")
             return False
         self._receive_only = False
+        self._picked_up_at = time.monotonic()
         self._signaling._send_hangup = True
         if self._active and self._audio_consumer and self._audio_task is None:
             self._audio_task = asyncio.create_task(self._grab_audio())
@@ -1564,6 +1566,11 @@ class FermaxStreamSession:
             if not frames:
                 _LOGGER.error("No audio in %s", audio_path)
                 return False
+            # The panel opens its speaker ~2 s after the pickup: anything sooner is
+            # lost (measured: a message sent at once lost its first words). Local fix.
+            since = time.monotonic() - getattr(self, "_picked_up_at", 0.0)
+            if since < SPEAKER_READY_SECONDS:
+                await asyncio.sleep(SPEAKER_READY_SECONDS - since)
 
             frame_queue: asyncio.Queue[Any] = asyncio.Queue()
             for f in frames:
