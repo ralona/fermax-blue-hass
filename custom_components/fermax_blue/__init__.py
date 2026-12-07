@@ -12,15 +12,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
 from .fermax_integration import FermaxBlueIntegration
+from .call_control import FermaxCallControl
 from .push import FermaxPushListener
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.EVENT, Platform.IMAGE, Platform.SWITCH]
+PLATFORMS: list[Platform] = [
+    Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE, Platform.SWITCH,
+]
+DATA_WEBRTC_TOKENS = "webrtc_tokens"
+PUSH_RETRY_SECONDS = 120
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -54,7 +60,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await listener.async_start()
         hass.data[DOMAIN][f"{entry.entry_id}_push"] = listener
     except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Fermax Blue: real-time doorbell unavailable: %s", err)
+        # Usually a network hiccup at startup (Google check-in): the door buttons
+        # work meanwhile, and a reload in a while brings the doorbell back
+        _LOGGER.warning(
+            "Fermax Blue: real-time doorbell unavailable (%s); retrying in %d s", err, PUSH_RETRY_SECONDS
+        )
+        entry.async_on_unload(
+            async_call_later(
+                hass, PUSH_RETRY_SECONDS,
+                lambda _now: hass.config_entries.async_schedule_reload(entry.entry_id),
+            )
+        )
+    else:
+        _setup_call_controls(hass, entry, listener, integration)
     
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -67,9 +85,31 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id)
         if listener := hass.data[DOMAIN].pop(f"{entry.entry_id}_push", None):
+            tokens = hass.data[DOMAIN].get(DATA_WEBRTC_TOKENS, {})
+            for control in listener.controls.values():
+                tokens.pop(control.webrtc_token, None)
+                await control.async_stop()
             await listener.async_stop()
     
     return unload_ok
+
+
+def _setup_call_controls(
+    hass: HomeAssistant, entry: ConfigEntry, listener: FermaxPushListener, integration
+) -> None:
+    """One live view / talk-back control per monitor, reachable by go2rtc."""
+    from .webrtc_bridge import FermaxWebRtcView
+
+    tokens = hass.data[DOMAIN].get(DATA_WEBRTC_TOKENS)
+    if tokens is None:
+        # One view for every entry: HTTP views cannot be unregistered
+        tokens = hass.data[DOMAIN][DATA_WEBRTC_TOKENS] = {}
+        hass.http.register_view(FermaxWebRtcView(tokens))
+    for monitor in integration.get_monitors():
+        control = FermaxCallControl(hass, entry.entry_id, listener, monitor["device_id"])
+        control.async_start()
+        listener.controls[monitor["device_id"]] = control
+        tokens[control.webrtc_token] = control
 
 
 class FermaxBlueCoordinator(DataUpdateCoordinator):

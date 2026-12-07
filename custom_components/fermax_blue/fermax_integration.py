@@ -31,6 +31,9 @@ MUTE_URL = f"{BASE_URL}/notification/api/v1/mutedevice/me"
 CALL_ACK_URL = f"{BASE_URL}/callmanager/api/v1/message/ack"
 CALL_REGISTRY_URL = f"{BASE_URL}/callmanager/api/v1/callregistry/participant"
 PHOTO_URL = f"{BASE_URL}/callmanager/api/v1/photocall"
+AUTOON_URL = f"{BASE_URL}/deviceaction/api/v2/device/{{device_id}}/autoon"
+INFO_ACK_URL = f"{BASE_URL}/notification/api/v1/message/ack"
+INCALL_OPEN_DOOR_URL = f"{BASE_URL}/deviceaction/api/v1/device/incall/opendoor"
 
 
 class AccessId:
@@ -257,6 +260,42 @@ class FermaxBlueIntegration:
             "active": True,
             "force": False,
         })
+
+    async def auto_on(self, device_id: str, fcm_token: str) -> Dict[str, Any]:
+        """Wake the intercom camera without a ring, like the app's camera button.
+
+        The room arrives later as an ``Autoon`` push to *fcm_token*.
+        Raises ``aiohttp.ClientResponseError`` (409 while another session closes).
+        """
+        response = await self._api("POST", AUTOON_URL.format(device_id=device_id), json={
+            "directedToBluestream": fcm_token,
+            "directedToSippo": None,
+            "callAs": None,
+        })
+        try:
+            return await response.json(content_type=None) or {}
+        except ValueError:
+            return {}
+
+    async def open_door_incall(
+        self, device_id: str, room_id: str, fcm_token: str, call_as: str
+    ) -> bool:
+        """Open the door of the panel in a call we are in (the panel ignores the normal order then)."""
+        try:
+            await self._api("POST", INCALL_OPEN_DOOR_URL, json={
+                "deviceId": device_id,
+                "roomId": room_id,
+                "appTokenId": fcm_token,
+                "unitId": call_as,
+            })
+        except aiohttp.ClientResponseError as err:
+            _LOGGER.warning("In-call door opening refused: %s", err.status)
+            return False
+        return True
+
+    async def ack_info(self, fcm_message_id: str) -> None:
+        """Acknowledge a non-call push (auto-on, video source change)."""
+        await self._api("POST", INFO_ACK_URL, json={"attended": True, "fcmMessageId": fcm_message_id})
 
     async def ack_call(self, fcm_message_id: str) -> None:
         """Acknowledge a call push, as the app does on receipt."""

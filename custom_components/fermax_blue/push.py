@@ -105,6 +105,7 @@ class FermaxPushListener:
         self._rooms: dict[str, dict[str, Any]] = {}  # RoomId -> call info, for CallEnd
         self._tasks: set[asyncio.Task] = set()
         self.live = False  # live-video snapshot available (optional WebRTC stack)
+        self.controls: dict[str, Any] = {}  # device_id -> FermaxCallControl (live view, talk-back)
 
     async def async_start(self) -> None:
         self._stored = await self._store.async_load() or {}
@@ -134,6 +135,8 @@ class FermaxPushListener:
 
     async def _enable_live(self) -> None:
         self.live = await async_live_available(self.hass)
+        for control in self.controls.values():
+            control._notify()  # the camera and call buttons become available
 
     async def async_stop(self) -> None:
         for task in list(self._tasks):
@@ -182,6 +185,19 @@ class FermaxPushListener:
             self._spawn(self._ack(persistent_id))
             if room_id:
                 self._spawn(self._fetch_photo(call))
+            if control := self.controls.get(device_id):
+                control.on_ring(data)
+        elif kind in ("Autoon", "ChangeVideoSource"):
+            self._spawn(self._ack_info(persistent_id))
+            control = self.controls.get(device_id) or next(
+                (c for c in self.controls.values() if c._autoon_pending), None
+            )
+            if control:
+                control.on_autoon(data)
+        elif kind == "CallAttend":
+            # Answered on the monitor, a phone or by us: nobody else can join it now
+            if control := self.controls.get(device_id):
+                control.on_call_end(room_id)
         elif kind == "CallEnd":
             ring = self._rooms.pop(room_id, None) if room_id else None
             if ring is None and (ring := self._last_ring(device_id)):
@@ -191,6 +207,8 @@ class FermaxPushListener:
             call = dict(ring or {"device_id": device_id, "room_id": room_id})
             call["missed"] = "missed" in str(data.get("NotificationTitleLocKey", ""))
             self._dispatch(EVENT_CALL_END, call)
+            if control := self.controls.get(device_id):
+                control.on_call_end(room_id)
 
     def _last_ring(self, device_id: str | None) -> dict[str, Any] | None:
         """Newest ring of that monitor still in progress (if CallEnd lacks/changes RoomId)."""
@@ -217,6 +235,12 @@ class FermaxPushListener:
             await self.integration.ack_call(persistent_id)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not ack Fermax call push: %s", err)
+
+    async def _ack_info(self, persistent_id: str) -> None:
+        try:
+            await self.integration.ack_info(persistent_id)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not ack Fermax push: %s", err)
 
     @callback
     def _send_photo(

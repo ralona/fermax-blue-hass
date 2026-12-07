@@ -1,0 +1,116 @@
+"""Live camera per monitor: video and audio of the intercom, microphone back to it.
+
+Served as WebRTC through Home Assistant's go2rtc (see webrtc_bridge.py).
+Opening the camera joins the call that is ringing, or wakes the intercom when
+nobody rang. Talking (the first microphone packet) answers the call.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import DOMAIN, SIGNAL_LIVE
+from .entity import monitor_device_info
+from .webrtc_bridge import webrtc_stream_source
+
+try:  # Home Assistant 2026.x: two-way audio (Labs preview feature of the camera)
+    from homeassistant.components.camera.entity import CameraEntityCapabilities
+except ImportError:  # older versions: talk-back only with a card that captures the microphone
+    CameraEntityCapabilities = None  # type: ignore[assignment,misc]
+
+_LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 1
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    listener = hass.data[DOMAIN].get(f"{entry.entry_id}_push")
+    if listener is None or not listener.controls:
+        return  # no push channel: no rooms to join
+    integration = hass.data[DOMAIN][entry.entry_id].integration
+    home_id = integration.get_home_info().get("id", "unknown")
+    async_add_entities(
+        FermaxLiveCamera(entry, listener.controls[monitor["device_id"]], monitor, home_id)
+        for monitor in integration.get_monitors()
+        if monitor["device_id"] in listener.controls
+    )
+
+
+class FermaxLiveCamera(Camera):
+    """Intercom camera with audio both ways."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "camara"
+    _attr_supported_features = CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF
+    if CameraEntityCapabilities is not None:
+        _attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
+
+    def __init__(self, entry: ConfigEntry, control: Any, monitor: dict[str, Any], home_id: str) -> None:
+        super().__init__()
+        self._control = control
+        self._entry_id = entry.entry_id
+        self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_camara"
+        self._attr_device_info = monitor_device_info(monitor, home_id)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_LIVE}_{self._entry_id}_{self._control.device_id}",
+                self._on_change,
+            )
+        )
+
+    @callback
+    def _on_change(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return self._control.available
+
+    @property
+    def is_streaming(self) -> bool:
+        return self._control.has_active_stream
+
+    @property
+    def is_on(self) -> bool:
+        return True
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"sonando": self._control.ringing, "descolgada": self._control.picked_up}
+
+    async def stream_source(self) -> str | None:
+        return webrtc_stream_source(self.hass, self._control.webrtc_token)
+
+    async def async_create_stream(self) -> None:
+        """No HLS: ffmpeg cannot open the webrtc: source. go2rtc reads stream_source()."""
+        return None
+
+    async def async_camera_image(
+        self, width: int | None = None, height: int | None = None
+    ) -> bytes | None:
+        session = self._control.stream_session
+        if session is not None and session.latest_frame:
+            return session.latest_frame
+        return self._control.last_photo
+
+    async def async_turn_on(self) -> None:
+        """Watch the intercom: join the ring, or wake the camera (does not answer a ring)."""
+        if await self._control.ensure_stream() is None:
+            raise HomeAssistantError("No se pudo encender la cámara del telefonillo")
+
+    async def async_turn_off(self) -> None:
+        """Leave the room (an answered call is hung up)."""
+        await self._control.stop_stream()

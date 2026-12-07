@@ -1,0 +1,261 @@
+"""Live view and talk-back: joining a ring, waking the camera, answering, hanging up."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import ExitStack
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import aiohttp
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.fermax_blue.call_control import trusted_signaling_url
+from custom_components.fermax_blue.const import DOMAIN
+
+from .test_push import MONITOR, FakePushClient, _patches
+
+INTEGRATION = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
+SOCKET = "https://signaling-pro-eu01-duoxme.fermax.io:443"
+
+
+class FakeSession:
+    """Stands in for streaming.FermaxStreamSession (no network, no WebRTC)."""
+
+    instances: list["FakeSession"] = []
+
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.is_active = False
+        self.picked_up = False
+        self.stopped = False
+        self.latest_frame = None
+        self.latest_frame_raw = b"\xff\xd8last-frame"
+        self._room_id = kwargs["room_id"]
+        FakeSession.instances.append(self)
+
+    async def start(self) -> bool:
+        self.is_active = True
+        if not self.kwargs["receive_only"]:
+            self.picked_up = True
+        return True
+
+    async def pickup(self) -> bool:
+        self.picked_up = True
+        return True
+
+    async def stop(self) -> None:
+        self.stopped = True
+        self.is_active = False
+
+
+async def _setup(hass: HomeAssistant, stack: ExitStack):
+    FakeSession.instances = []
+    entry = MockConfigEntry(domain=DOMAIN, data={"email": "a@b.c", "password": "x"}, unique_id="a@b.c")
+    entry.add_to_hass(hass)
+    for p in _patches(live=True):
+        stack.enter_context(p)
+    stack.enter_context(patch("custom_components.fermax_blue.streaming.FermaxStreamSession", FakeSession))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    listener = hass.data[DOMAIN][f"{entry.entry_id}_push"]
+    return entry, listener, listener.controls[MONITOR]
+
+
+def _push(kind: str, room: str, **extra) -> dict:
+    return {
+        "FermaxNotificationType": kind, "RoomId": room, "SocketUrl": SOCKET,
+        "DeviceId": MONITOR, "FermaxToken": "push-token", "PreviewTimeout": "30",
+        "ConversationTimeout": "90", **extra,
+    }
+
+
+def test_only_fermax_signaling_is_trusted():
+    assert trusted_signaling_url(SOCKET)
+    assert not trusted_signaling_url("https://evil.example.com/fermax.io")
+    assert not trusted_signaling_url("http://signaling.fermax.io")
+    assert not trusted_signaling_url(None)
+
+
+async def test_entities_created(hass: HomeAssistant):
+    with ExitStack() as stack:
+        await _setup(hass, stack)
+        assert any(s.entity_id.startswith("camera.") for s in hass.states.async_all("camera"))
+        buttons = {s.entity_id for s in hass.states.async_all("button")}
+        assert any("descolgar" in b or "answer" in b for b in buttons)
+        assert any("colgar" in b or "hang_up" in b for b in buttons)
+
+
+async def test_viewer_joins_ringing_call_without_answering(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        auto_on = stack.enter_context(patch(f"{INTEGRATION}.auto_on", AsyncMock()))
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        listener._on_push({"data": _push("Call", "room-1")}, "0:1", None)
+        assert control.ringing
+
+        session = await control.ensure_stream()
+        assert session is FakeSession.instances[-1]
+        assert session.kwargs["receive_only"] is True
+        assert session.kwargs["room_id"] == "room-1"
+        assert session.kwargs["oauth_token"] == "push-token"
+        assert not session.picked_up  # still ringing on the monitor and phones
+        auto_on.assert_not_awaited()
+
+        assert await control.pickup()
+        assert session.picked_up
+        assert not control.ringing
+
+        await control.stop_stream()
+        assert session.stopped and control.stream_session is None
+
+
+async def test_answer_button_joins_and_picks_up(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        answer = next(s.entity_id for s in hass.states.async_all("button") if "descolgar" in s.entity_id or "answer" in s.entity_id)
+
+        listener._on_push({"data": _push("Call", "room-2")}, "0:2", None)
+        await hass.services.async_call("button", "press", {"entity_id": answer}, blocking=True)
+        session = FakeSession.instances[-1]
+        assert session.kwargs["room_id"] == "room-2" and session.picked_up
+
+
+async def test_answer_without_ring_fails(hass: HomeAssistant):
+    import pytest
+    from homeassistant.exceptions import HomeAssistantError
+
+    with ExitStack() as stack:
+        await _setup(hass, stack)
+        answer = next(s.entity_id for s in hass.states.async_all("button") if "descolgar" in s.entity_id or "answer" in s.entity_id)
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call("button", "press", {"entity_id": answer}, blocking=True)
+        assert not FakeSession.instances
+
+
+async def test_camera_wakes_intercom_and_joins_autoon_room(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+
+        async def _auto_on(self, device_id, fcm_token):
+            assert device_id == MONITOR and fcm_token == "fcm-token"
+            hass.loop.call_later(0.05, listener._on_push, {"data": _push("Autoon", "room-3")}, "0:3", None)
+            return {"reason": "ok"}
+
+        stack.enter_context(patch(f"{INTEGRATION}.auto_on", _auto_on))
+        ack = stack.enter_context(patch(f"{INTEGRATION}.ack_info", AsyncMock()))
+        session = await control.ensure_stream()
+        await hass.async_block_till_done()
+        assert session is not None and session.kwargs["room_id"] == "room-3"
+        assert session.kwargs["receive_only"] is False  # a preview is attended, as in the app
+        ack.assert_awaited()
+
+
+async def test_camera_wake_retries_on_conflict(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        calls = []
+
+        async def _auto_on(self, device_id, fcm_token):
+            calls.append(1)
+            if len(calls) == 1:
+                raise aiohttp.ClientResponseError(MagicMock(), (), status=409)
+            hass.loop.call_later(0.05, listener._on_push, {"data": _push("Autoon", "room-4")}, "0:4", None)
+            return {}
+
+        stack.enter_context(patch(f"{INTEGRATION}.auto_on", _auto_on))
+        stack.enter_context(patch(f"{INTEGRATION}.ack_info", AsyncMock()))
+        stack.enter_context(patch("custom_components.fermax_blue.call_control.AUTOON_CONFLICT_RETRIES", (0.01,)))
+        session = await control.ensure_stream()
+        assert len(calls) == 2 and session.kwargs["room_id"] == "room-4"
+
+
+async def test_camera_wake_gives_up_without_room(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, _, control = await _setup(hass, stack)
+        stack.enter_context(patch(f"{INTEGRATION}.auto_on", AsyncMock(return_value={})))
+        stack.enter_context(patch("custom_components.fermax_blue.call_control.WEBRTC_START_TIMEOUT", 0.05))
+        assert await control.ensure_stream() is None
+        assert control.wake_progress() == -1.0
+
+
+async def test_untrusted_room_is_ignored(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        listener._on_push({"data": _push("Call", "room-5", SocketUrl="https://evil.example.com")}, "0:5", None)
+        assert not control.ringing
+
+
+async def test_call_end_and_attend_clear_the_ring(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        listener._on_push({"data": _push("Call", "room-6")}, "0:6", None)
+        listener._on_push({"data": {"FermaxNotificationType": "CallAttend", "RoomId": "room-6", "CallAs": MONITOR}}, "0:7", None)
+        assert not control.ringing
+        listener._on_push({"data": _push("Call", "room-7")}, "0:8", None)
+        listener._on_push({"data": {"FermaxNotificationType": "CallEnd", "RoomId": "room-7", "CallAs": MONITOR}}, "0:9", None)
+        assert not control.ringing
+
+
+async def test_door_button_uses_incall_order_during_a_call(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        incall = stack.enter_context(patch(f"{INTEGRATION}.open_door_incall", AsyncMock(return_value=True)))
+        normal = stack.enter_context(patch(f"{INTEGRATION}.open_door", AsyncMock(return_value=True)))
+        door = next(s.entity_id for s in hass.states.async_all("button") if "exterior" in s.entity_id)
+        from homeassistant.helpers.entity_component import async_update_entity
+
+        listener.integration.access_token = "token"  # door buttons need a session
+        await async_update_entity(hass, door)
+
+        await hass.services.async_call("button", "press", {"entity_id": door}, blocking=True)
+        normal.assert_awaited_once()
+        incall.assert_not_awaited()
+
+        listener._on_push({"data": _push("Call", "room-8")}, "0:10", None)
+        await control.answer()
+        await hass.services.async_call("button", "press", {"entity_id": door}, blocking=True)
+        incall.assert_awaited_once_with(
+            device_id=MONITOR, room_id="room-8", fcm_token="fcm-token", call_as=MONITOR
+        )
+        assert normal.await_count == 1
+
+
+async def test_session_end_keeps_last_frame(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        listener._on_push({"data": _push("Call", "room-9")}, "0:11", None)
+        await control.ensure_stream()
+        on_end = FakeSession.instances[-1].kwargs["on_end"]
+        on_end()
+        assert control.stream_session is None
+        assert control.last_photo == b"\xff\xd8last-frame"
+        await asyncio.sleep(0)
+
+
+async def test_push_failure_retries_later_and_keeps_doors(hass: HomeAssistant):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(FakePushClient, "checkin_or_register", AsyncMock(side_effect=TimeoutError)))
+        reload = stack.enter_context(patch.object(hass.config_entries, "async_schedule_reload"))
+        entry = MockConfigEntry(domain=DOMAIN, data={"email": "a@b.c", "password": "x"}, unique_id="a@b.c")
+        entry.add_to_hass(hass)
+        for p in _patches(live=True):
+            stack.enter_context(p)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert any("open_door" in s.entity_id for s in hass.states.async_all("button"))
+        assert not hass.states.async_all("camera")
+        reload.assert_not_called()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=130))
+        await hass.async_block_till_done()
+        reload.assert_called_once_with(entry.entry_id)

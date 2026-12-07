@@ -3,7 +3,9 @@
   "name": "Fermax Blue",
   "codeowners": [],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "http"
+  ],
   "documentation": "https://github.com/ralona/fermax-blue-hass",
   "integration_type": "hub",
   "iot_class": "cloud_push",
@@ -13,6 +15,12 @@
   ],
   "version": "2.2.2",
   "loggers": [
-    "firebase_messaging"
+    "firebase_messaging",
+    "pymediasoup",
+    "socketio",
+    "aiortc"
+  ],
+  "after_dependencies": [
+    "go2rtc"
   ]
 }

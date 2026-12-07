@@ -55,3 +55,10 @@ ERROR_INVALID_AUTH: Final = "Invalid authentication credentials"
 ERROR_CANNOT_CONNECT: Final = "Cannot connect to Fermax Blue API"
 ERROR_TIMEOUT: Final = "Request timed out"
 ERROR_UNKNOWN: Final = "Unknown error occurred"
+# Live view and talk-back (WebRTC through Home Assistant's go2rtc)
+WEBRTC_PATH: Final = "/api/fermax_blue/webrtc/{token}"
+WEBRTC_START_TIMEOUT: Final = 40  # s for the intercom to wake up and the room to come up
+DEFAULT_PREVIEW_TIMEOUT: Final = 30  # s a ring or preview lasts unanswered (PreviewTimeout)
+DEFAULT_CONVERSATION_TIMEOUT: Final = 90  # s an answered call lasts (ConversationTimeout)
+SIGNALING_DOMAIN: Final = ".fermax.io"
+SIGNAL_LIVE: Final = f"{DOMAIN}_live"  # f"{SIGNAL_LIVE}_{entry_id}_{device_id}": session state changed

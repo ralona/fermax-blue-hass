@@ -42,6 +42,19 @@
       "silenciar_llamadas": {
         "name": "Silenciar llamadas en Home Assistant"
       }
+    },
+    "camera": {
+      "camara": {
+        "name": "Cámara en directo"
+      }
+    },
+    "button": {
+      "descolgar": {
+        "name": "Descolgar"
+      },
+      "colgar": {
+        "name": "Colgar"
+      }
     }
   }
 }

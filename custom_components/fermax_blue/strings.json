@@ -42,6 +42,19 @@
       "silenciar_llamadas": {
         "name": "Mute calls in Home Assistant"
       }
+    },
+    "camera": {
+      "camara": {
+        "name": "Live camera"
+      }
+    },
+    "button": {
+      "descolgar": {
+        "name": "Answer call"
+      },
+      "colgar": {
+        "name": "Hang up"
+      }
     }
   }
 }
