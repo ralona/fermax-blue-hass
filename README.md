@@ -101,7 +101,7 @@ Action **`fermax_blue.send_audio`** (target: the camera, field `file`) answers t
 
 Requirements:
 - **go2rtc** (included in Home Assistant with `default_config`), for the live video in the browser and the app.
-- **Talking from the camera:** Home Assistant **2026.12+** with **Settings → System → Labs → Two-way audio** turned on, and Home Assistant opened over **HTTPS** (browsers and the apps only give the microphone to secure connections; Home Assistant Cloud or your own certificate both work).
+- **Talking from the camera:** Home Assistant **2026.12+** with **Settings → System → Labs → Two-way audio** turned on, and Home Assistant opened over **HTTPS** (browsers and the apps only give the microphone to secure connections; Home Assistant Cloud or your own certificate both work). A local `http://` address is not enough, also in the app at home: see [Cannot talk to the panel](#cannot-talk-to-the-panel-no-start-talking-button-or-a-microphone-error).
 - **Transcription:** a speech-to-text engine in your preferred Assist pipeline (**Settings → Voice assistants**), e.g. Home Assistant Cloud or Whisper. Tell visitors their voice may be transcribed where the law requires it.
 
 Notes:
@@ -255,6 +255,17 @@ Fermax Blue Home
 - Check your internet connection
 - Verify that Fermax Blue services are operational
 - Look at Home Assistant logs for detailed error messages
+
+### Cannot Talk to the Panel (no "Start talking" button, or a microphone error)
+
+Browsers and the Home Assistant apps only give the microphone to pages opened over **HTTPS**. Seeing and hearing the panel works over plain HTTP; talking does not. A common case: at home Home Assistant is opened at `http://192.168.x.x:8123`, and the camera shows *"Your browser blocks the microphone because your connection to Home Assistant is not secured using HTTPS"*.
+
+1. Check that **Settings → System → Labs → Two-way audio** is on (Home Assistant 2026.12+). Without it there is no talk button at all.
+2. Open Home Assistant over HTTPS:
+   - **Home Assistant Cloud (Nabu Casa):** use your remote URL (`https://….ui.nabu.casa`), also at home.
+   - **Your own certificate** (Let's Encrypt, a reverse proxy…): use that `https://` address.
+3. **Companion app:** at home the app usually switches to the internal URL of the server, which is often `http://`. In the app go to **Settings → Companion app → (your server)** and either set the internal URL to an `https://` address or remove it (and its home Wi-Fi networks), so the app always uses the HTTPS one.
+4. Allow the microphone for the browser or the app when asked (or in the phone settings, if you denied it before).
 
 ### Device Not Appearing
 
