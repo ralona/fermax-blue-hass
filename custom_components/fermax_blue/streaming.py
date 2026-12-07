@@ -1,5 +1,5 @@
 # Adaptado de bvis/fermax-blue-hass (590f1b7, licencia MIT, Copyright (c) 2026 bvis).
-# Ver THIRD_PARTY_NOTICES.md. Cambio local: la pista de audio saliente marca el ritmo real.
+# Ver THIRD_PARTY_NOTICES.md. Cambios locales: la pista de audio saliente marca el ritmo real y admite ganancia con limitador.
 """Mediasoup video streaming client for Fermax Blue.
 
 Connects to the Fermax signaling server via Socket.IO, negotiates
@@ -417,7 +417,7 @@ def _tune_udp_sockets(transport: Any) -> None:
         _LOGGER.debug("Could not tune the UDP media sockets", exc_info=True)
 
 
-def _create_switchable_audio_track() -> Any:
+def _create_switchable_audio_track(gain: Callable[[], float] | None = None) -> Any:
     """Create a SwitchableAudioTrack that inherits from aiortc's MediaStreamTrack.
 
     Whatever the source delivers (a 48 kHz file, the viewer microphone as
@@ -490,6 +490,21 @@ def _create_switchable_audio_track() -> Any:
                 self._resampler_key = key
             self._pending.extend(self._resampler.resample(frame))
 
+        def _boost(self, frame: Any) -> Any:
+            """Louder speech at the panel: gain plus a soft limiter, no hard clipping (local)."""
+            factor = gain() if gain else 1.0
+            if factor <= 1.0:
+                return frame
+            import numpy as np
+
+            samples = frame.to_ndarray().astype(np.float32) / 32768.0
+            shaped = np.tanh(samples * factor) * 0.97
+            out = av.AudioFrame.from_ndarray(
+                (shaped * 32767).astype(np.int16).reshape(1, -1), format="s16", layout="mono"
+            )
+            out.sample_rate = AUDIO_RATE
+            return out
+
         def _stamp(self, frame: Any) -> Any:
             frame.sample_rate = AUDIO_RATE
             frame.time_base = Fraction(1, AUDIO_RATE)
@@ -519,7 +534,7 @@ def _create_switchable_audio_track() -> Any:
                 self._normalize(frame)
             await self._pace()
             if self._pending:
-                return self._stamp(self._pending.popleft())
+                return self._stamp(self._boost(self._pending.popleft()))
             return self._stamp(_silence())
 
     return _Track()
@@ -836,6 +851,7 @@ class FermaxStreamSession:
         receive_only: bool = False,
         full_decode: Callable[[], bool] | None = None,
         record: bool = True,
+        out_gain: Callable[[], float] | None = None,
     ) -> None:
         # Enforce secure scheme for signaling URL
         if signaling_url and not signaling_url.startswith(("https://", "wss://")):
@@ -853,6 +869,7 @@ class FermaxStreamSession:
             send_hangup=not receive_only,
         )
         self._receive_only = receive_only
+        self._out_gain = out_gain
         self._record = record
         self._room_id = room_id
         self._on_end = on_end
@@ -1011,7 +1028,7 @@ class FermaxStreamSession:
         if not self._send_transport:
             return False
         try:
-            self._switchable_track = _create_switchable_audio_track()
+            self._switchable_track = _create_switchable_audio_track(self._out_gain)
             self._audio_producer = await self._send_transport.produce(
                 track=self._switchable_track,
                 stopTracks=False,

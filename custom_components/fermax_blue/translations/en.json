@@ -55,6 +55,11 @@
       "colgar": {
         "name": "Hang up"
       }
+    },
+    "number": {
+      "volumen_placa": {
+        "name": "Voice volume at the panel"
+      }
     }
   },
   "services": {

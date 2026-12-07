@@ -285,3 +285,17 @@ async def test_send_audio_answers_and_plays(hass: HomeAssistant, tmp_path):
         await hass.services.async_call(DOMAIN, "send_audio", {"entity_id": camera, "file": str(audio)}, blocking=True)
         session = FakeSession.instances[-1]
         assert session.picked_up and session.sent == str(audio)
+
+
+async def test_panel_volume_sets_session_gain(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        number = next(s.entity_id for s in hass.states.async_all("number"))
+        assert float(hass.states.get(number).state) == 9.0
+        await hass.services.async_call("number", "set_value", {"entity_id": number, "value": 12}, blocking=True)
+        assert control.out_gain_db == 12.0
+        listener._on_push({"data": _push("Call", "room-11")}, "0:13", None)
+        await control.ensure_stream()
+        gain = FakeSession.instances[-1].kwargs["out_gain"]()
+        assert abs(gain - 10 ** (12 / 20)) < 1e-9

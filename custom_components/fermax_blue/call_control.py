@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+DEFAULT_OUT_GAIN_DB = 9.0  # speech at -18 dBFS is faint on the panel speaker
 WAKE_FAILED_SHOWN = 10.0  # s the red wake-up bar stays after a failure
 AUTOON_CONFLICT_RETRIES = (2, 4, 8)  # s between auto-on retries on 409
 
@@ -92,6 +93,7 @@ class FermaxCallControl:
         self._last_photo: bytes | None = None
         self._unsub_photo: Callable[[], None] | None = None
         self._tasks: set[asyncio.Task] = set()
+        self.out_gain_db = DEFAULT_OUT_GAIN_DB  # louder voice at the street panel (number entity)
 
     # ------------------------------------------------------------------
     # State read by the entities and the WebRTC bridge
@@ -314,6 +316,7 @@ class FermaxCallControl:
             receive_only=receive_only,
             record=False,
             full_decode=lambda: False,
+            out_gain=lambda: 10 ** (self.out_gain_db / 20),
         )
         self._session = session
         self._session_is_ring = ring

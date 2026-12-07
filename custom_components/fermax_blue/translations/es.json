@@ -55,6 +55,11 @@
       "colgar": {
         "name": "Colgar"
       }
+    },
+    "number": {
+      "volumen_placa": {
+        "name": "Volumen en la placa"
+      }
     }
   },
   "services": {

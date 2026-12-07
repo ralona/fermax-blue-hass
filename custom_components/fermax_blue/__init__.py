@@ -23,7 +23,8 @@ from .push import FermaxPushListener
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
-    Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE, Platform.SWITCH,
+    Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE, Platform.NUMBER,
+    Platform.SWITCH,
 ]
 DATA_WEBRTC_TOKENS = "webrtc_tokens"
 PUSH_RETRY_SECONDS = 120
