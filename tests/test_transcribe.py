@@ -106,3 +106,33 @@ async def test_transcript_sensor_and_event(hass: HomeAssistant):
         assert [i["texto"] for i in state.attributes["conversacion"]] == [
             "Traigo un paquete de Correos", "Vale, gracias",
         ]
+
+
+async def test_own_message_echo_is_not_transcribed(hass: HomeAssistant):
+    import time
+
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        stt = stack.enter_context(patch(
+            "custom_components.fermax_blue.transcribe.async_transcribe", AsyncMock(return_value="Hola"),
+        ))
+        control.transcribe = True
+        listener._on_push({"data": _push("Call", "room-21")}, "0:21", None)
+        await control.answer()
+        session = FakeSession.instances[-1]
+        feed = session.kwargs["on_panel_audio"]
+
+        session.playing_until = time.monotonic() + 60  # HA's message is playing
+        for amp, ms in ((300, 600), (4000, 1000), (300, 1000)):
+            for i in range(ms // 20):
+                feed(_frame(amp, i * FRAME), RATE)
+        await hass.async_block_till_done()
+        stt.assert_not_awaited()
+
+        session.playing_until = 0.0  # message over: the visitor answers
+        for amp, ms in ((300, 600), (4000, 1000), (300, 1000)):
+            for i in range(ms // 20):
+                feed(_frame(amp, i * FRAME), RATE)
+        await hass.async_block_till_done()
+        stt.assert_awaited_once()

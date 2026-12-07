@@ -428,6 +428,12 @@ class FermaxCallControl:
     def _on_panel_audio(self, pcm: bytes, rate: int) -> None:
         if not self.transcribe:
             return
+        session = self._session
+        if session is not None and getattr(session, "playing_until", 0.0) > time.monotonic():
+            # Our own message coming back through the panel microphone: not the visitor
+            if self._splitter is not None:
+                self._splitter = None
+            return
         if self._splitter is None:
             from .transcribe import UtteranceSplitter
 

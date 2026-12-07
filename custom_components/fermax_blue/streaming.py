@@ -67,6 +67,7 @@ _PYMEDIASOUP_PATCHED = False
 # Producer audio format: what the switchable track always emits
 AUDIO_RATE = 48000
 AUDIO_SAMPLES = 960  # 20 ms
+ECHO_TAIL_SECONDS = 0.6  # the message still echoes a little after it ends (local)
 SPEAKER_READY_SECONDS = 3.0  # after pickup, before a message can be heard (local)
 # How long the switchable track waits for a live source before sending silence
 SOURCE_TIMEOUT = 0.2
@@ -886,6 +887,7 @@ class FermaxStreamSession:
         self._receive_only = receive_only
         self._out_gain = out_gain
         self._on_panel_audio = on_panel_audio  # raw s16 mono PCM of the visitor (transcription)
+        self.playing_until = 0.0  # monotonic end of a message being played (echo window)
         self._record = record
         self._room_id = room_id
         self._on_end = on_end
@@ -1587,6 +1589,8 @@ class FermaxStreamSession:
                 self._recording_sent_audio.extend(pcm_chunks)
 
             self._switchable_track.set_source(_FileAudioSource())
+            # The panel picks its own speaker up: transcription skips this window (local)
+            self.playing_until = time.monotonic() + len(frames) * AUDIO_SAMPLES / AUDIO_RATE + ECHO_TAIL_SECONDS
             _LOGGER.info("Audio playing: %s (%d frames)", audio_path, len(frames))
             return True
 
