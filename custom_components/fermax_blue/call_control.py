@@ -31,10 +31,12 @@ import aiohttp
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DEFAULT_CONVERSATION_TIMEOUT,
     DEFAULT_PREVIEW_TIMEOUT,
+    EVENT_TRANSCRIPTION,
     SIGNAL_LIVE,
     SIGNAL_PHOTO,
     SIGNALING_DOMAIN,
@@ -94,6 +96,9 @@ class FermaxCallControl:
         self._unsub_photo: Callable[[], None] | None = None
         self._tasks: set[asyncio.Task] = set()
         self.out_gain_db = DEFAULT_OUT_GAIN_DB  # louder voice at the street panel (number entity)
+        self.transcribe = False  # switch entity: transcribe the visitor
+        self.transcript: list[dict[str, Any]] = []  # utterances of the current or last call
+        self._splitter: Any = None
 
     # ------------------------------------------------------------------
     # State read by the entities and the WebRTC bridge
@@ -303,6 +308,7 @@ class FermaxCallControl:
                 return
             if session.latest_frame_raw:
                 self._last_photo = session.latest_frame_raw
+            self._flush_transcription()
             self._clear_session()
             self._notify()
 
@@ -317,7 +323,10 @@ class FermaxCallControl:
             record=False,
             full_decode=lambda: False,
             out_gain=lambda: 10 ** (self.out_gain_db / 20),
+            on_panel_audio=self._on_panel_audio,
         )
+        self.transcript = []
+        self._splitter = None
         self._session = session
         self._session_is_ring = ring
         self._conversation_timeout = room["conversation_timeout"]
@@ -405,7 +414,52 @@ class FermaxCallControl:
             return
         if session.latest_frame_raw:
             self._last_photo = session.latest_frame_raw
+        self._flush_transcription()
         self._clear_session()
         with contextlib.suppress(Exception):
             await session.stop()
+        self._notify()
+
+    # ------------------------------------------------------------------
+    # Transcription of the visitor
+    # ------------------------------------------------------------------
+
+    @callback
+    def _on_panel_audio(self, pcm: bytes, rate: int) -> None:
+        if not self.transcribe:
+            return
+        if self._splitter is None:
+            from .transcribe import UtteranceSplitter
+
+            self._splitter = UtteranceSplitter(self._on_utterance)
+        self._splitter.feed(pcm, rate)
+
+    @callback
+    def _flush_transcription(self) -> None:
+        if self._splitter is not None:
+            self._splitter.flush()
+            self._splitter = None
+
+    @callback
+    def _on_utterance(self, pcm: bytes, rate: int) -> None:
+        room_id = self._room.get("room_id")
+        self._spawn(self._transcribe(pcm, rate, room_id, dt_util.now()), "transcribe")
+
+    async def _transcribe(self, pcm: bytes, rate: int, room_id: str | None, when: Any) -> None:
+        from .transcribe import async_transcribe
+
+        try:
+            text = await async_transcribe(self.hass, pcm, rate)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Fermax Blue: transcription failed: %s", err)
+            return
+        if not text:
+            return
+        item = {"hora": when.isoformat(timespec="seconds"), "texto": text, "sala": room_id}
+        self.transcript.append(item)
+        _LOGGER.info("Fermax Blue: visitor said: %s", text)
+        self.hass.bus.async_fire(
+            EVENT_TRANSCRIPTION,
+            {"device_id": self.device_id, "room_id": room_id, "text": text, "time": item["hora"]},
+        )
         self._notify()

@@ -1,5 +1,5 @@
 # Adaptado de bvis/fermax-blue-hass (590f1b7, licencia MIT, Copyright (c) 2026 bvis).
-# Ver THIRD_PARTY_NOTICES.md. Cambios locales: la pista de audio saliente marca el ritmo real y admite ganancia con limitador.
+# Ver THIRD_PARTY_NOTICES.md. Cambios locales: la pista de audio saliente marca el ritmo real admite ganancia con limitador y entrega el audio de la placa para transcribirlo.
 """Mediasoup video streaming client for Fermax Blue.
 
 Connects to the Fermax signaling server via Socket.IO, negotiates
@@ -415,6 +415,19 @@ def _tune_udp_sockets(transport: Any) -> None:
                 _drain_on_wakeup(protocol.transport)
     except Exception:
         _LOGGER.debug("Could not tune the UDP media sockets", exc_info=True)
+
+
+def _mono_s16(frame: Any) -> bytes:
+    """Raw signed 16-bit mono PCM of an audio frame (local addition)."""
+    import numpy as np
+
+    data = frame.to_ndarray()
+    if frame.format.name != "s16":
+        data = (np.clip(data.astype(np.float32), -1.0, 1.0) * 32767).astype(np.int16)
+    channels = len(frame.layout.channels)
+    if channels > 1:
+        data = data.reshape(-1, channels).mean(axis=1).astype(np.int16)
+    return data.astype(np.int16).tobytes()
 
 
 def _create_switchable_audio_track(gain: Callable[[], float] | None = None) -> Any:
@@ -852,6 +865,7 @@ class FermaxStreamSession:
         full_decode: Callable[[], bool] | None = None,
         record: bool = True,
         out_gain: Callable[[], float] | None = None,
+        on_panel_audio: Callable[[bytes, int], None] | None = None,
     ) -> None:
         # Enforce secure scheme for signaling URL
         if signaling_url and not signaling_url.startswith(("https://", "wss://")):
@@ -870,6 +884,7 @@ class FermaxStreamSession:
         )
         self._receive_only = receive_only
         self._out_gain = out_gain
+        self._on_panel_audio = on_panel_audio  # raw s16 mono PCM of the visitor (transcription)
         self._record = record
         self._room_id = room_id
         self._on_end = on_end
@@ -1370,6 +1385,11 @@ class FermaxStreamSession:
             while self._active:
                 frame = await track.recv()
                 count += 1
+                if self._on_panel_audio is not None:
+                    try:
+                        self._on_panel_audio(_mono_s16(frame), frame.sample_rate)
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.debug("Panel audio callback failed", exc_info=True)
                 pts = getattr(frame, "pts", None)
                 if first_pts is None:
                     first_pts = pts

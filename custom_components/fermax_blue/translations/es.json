@@ -41,6 +41,9 @@
     "switch": {
       "silenciar_llamadas": {
         "name": "Silenciar llamadas en Home Assistant"
+      },
+      "transcribir": {
+        "name": "Transcribir llamadas"
       }
     },
     "camera": {
@@ -59,6 +62,11 @@
     "number": {
       "volumen_placa": {
         "name": "Volumen en la placa"
+      }
+    },
+    "sensor": {
+      "transcripcion": {
+        "name": "Transcripción"
       }
     }
   },

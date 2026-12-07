@@ -62,3 +62,4 @@ DEFAULT_PREVIEW_TIMEOUT: Final = 30  # s a ring or preview lasts unanswered (Pre
 DEFAULT_CONVERSATION_TIMEOUT: Final = 90  # s an answered call lasts (ConversationTimeout)
 SIGNALING_DOMAIN: Final = ".fermax.io"
 SIGNAL_LIVE: Final = f"{DOMAIN}_live"  # f"{SIGNAL_LIVE}_{entry_id}_{device_id}": session state changed
+EVENT_TRANSCRIPTION: Final = f"{DOMAIN}_transcription"  # bus event per visitor utterance

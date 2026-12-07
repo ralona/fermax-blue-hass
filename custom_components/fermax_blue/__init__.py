@@ -24,7 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE, Platform.NUMBER,
-    Platform.SWITCH,
+    Platform.SENSOR, Platform.SWITCH,
 ]
 DATA_WEBRTC_TOKENS = "webrtc_tokens"
 PUSH_RETRY_SECONDS = 120

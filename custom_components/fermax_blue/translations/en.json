@@ -41,6 +41,9 @@
     "switch": {
       "silenciar_llamadas": {
         "name": "Mute calls in Home Assistant"
+      },
+      "transcribir": {
+        "name": "Transcribe calls"
       }
     },
     "camera": {
@@ -59,6 +62,11 @@
     "number": {
       "volumen_placa": {
         "name": "Voice volume at the panel"
+      }
+    },
+    "sensor": {
+      "transcripcion": {
+        "name": "Transcript"
       }
     }
   },
