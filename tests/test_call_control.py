@@ -44,6 +44,10 @@ class FakeSession:
         self.picked_up = True
         return True
 
+    async def send_audio(self, path: str) -> bool:
+        self.sent = path
+        return self.picked_up
+
     async def stop(self) -> None:
         self.stopped = True
         self.is_active = False
@@ -259,3 +263,25 @@ async def test_push_failure_retries_later_and_keeps_doors(hass: HomeAssistant):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=130))
         await hass.async_block_till_done()
         reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_send_audio_answers_and_plays(hass: HomeAssistant, tmp_path):
+    import pytest
+    from homeassistant.exceptions import HomeAssistantError
+
+    audio = tmp_path / "hola.mp3"
+    audio.write_bytes(b"x")
+    hass.config.allowlist_external_dirs = {str(tmp_path)}
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        camera = next(s.entity_id for s in hass.states.async_all("camera"))
+        with pytest.raises(HomeAssistantError):  # nothing ringing
+            await hass.services.async_call(DOMAIN, "send_audio", {"entity_id": camera, "file": str(audio)}, blocking=True)
+        with pytest.raises(HomeAssistantError):  # outside the allowed folders
+            await hass.services.async_call(DOMAIN, "send_audio", {"entity_id": camera, "file": "/etc/passwd"}, blocking=True)
+
+        listener._on_push({"data": _push("Call", "room-10")}, "0:12", None)
+        await hass.services.async_call(DOMAIN, "send_audio", {"entity_id": camera, "file": str(audio)}, blocking=True)
+        session = FakeSession.instances[-1]
+        assert session.picked_up and session.sent == str(audio)

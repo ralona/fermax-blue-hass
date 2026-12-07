@@ -56,5 +56,17 @@
         "name": "Hang up"
       }
     }
+  },
+  "services": {
+    "send_audio": {
+      "name": "Play audio at the door",
+      "description": "Plays an audio file through the street panel. Answers the ringing call if needed.",
+      "fields": {
+        "file": {
+          "name": "File",
+          "description": "Path of the audio file (mp3, wav…) inside an allowed folder such as /media."
+        }
+      }
+    }
   }
 }

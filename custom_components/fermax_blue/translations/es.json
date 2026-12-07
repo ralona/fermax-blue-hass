@@ -56,5 +56,17 @@
         "name": "Colgar"
       }
     }
+  },
+  "services": {
+    "send_audio": {
+      "name": "Reproducir audio en la placa",
+      "description": "Reproduce un archivo de audio por la placa de la calle. Descuelga la llamada que suena si hace falta.",
+      "fields": {
+        "file": {
+          "name": "Archivo",
+          "description": "Ruta del archivo de audio (mp3, wav…) dentro de una carpeta permitida, como /media."
+        }
+      }
+    }
   }
 }

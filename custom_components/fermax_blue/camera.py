@@ -14,7 +14,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+import voluptuous as vol
 
 from .const import DOMAIN, SIGNAL_LIVE
 from .entity import monitor_device_info
@@ -36,6 +38,9 @@ async def async_setup_entry(
     listener = hass.data[DOMAIN].get(f"{entry.entry_id}_push")
     if listener is None or not listener.controls:
         return  # no push channel: no rooms to join
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "send_audio", {vol.Required("file"): cv.string}, "async_send_audio"
+    )
     integration = hass.data[DOMAIN][entry.entry_id].integration
     home_id = integration.get_home_info().get("id", "unknown")
     async_add_entities(
@@ -114,3 +119,13 @@ class FermaxLiveCamera(Camera):
     async def async_turn_off(self) -> None:
         """Leave the room (an answered call is hung up)."""
         await self._control.stop_stream()
+
+    async def async_send_audio(self, file: str) -> None:
+        """Play an audio file to the visitor, answering the ringing call if needed."""
+        if not self.hass.config.is_allowed_path(file):
+            raise HomeAssistantError(f"Ruta no permitida: {file} (añádela a allowlist_external_dirs)")
+        if not self._control.picked_up and not await self._control.answer():
+            raise HomeAssistantError("No hay ninguna llamada en curso ni sonando")
+        session = self._control.stream_session
+        if session is None or not await session.send_audio(file):
+            raise HomeAssistantError(f"No se pudo reproducir {file} en el telefonillo")

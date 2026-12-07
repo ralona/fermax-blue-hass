@@ -1,0 +1,11 @@
+send_audio:
+  target:
+    entity:
+      integration: fermax_blue
+      domain: camera
+  fields:
+    file:
+      required: true
+      example: /media/mensaje.mp3
+      selector:
+        text:
