@@ -1,5 +1,5 @@
 # Adaptado de bvis/fermax-blue-hass (590f1b7, licencia MIT, Copyright (c) 2026 bvis).
-# Ver THIRD_PARTY_NOTICES.md.
+# Ver THIRD_PARTY_NOTICES.md. Cambio local: la pista de audio saliente marca el ritmo real.
 """Mediasoup video streaming client for Fermax Blue.
 
 Connects to the Fermax signaling server via Socket.IO, negotiates
@@ -452,6 +452,10 @@ def _create_switchable_audio_track() -> Any:
             self._pending: deque[Any] = deque()
             # (source seconds, our position) when the current source started
             self._anchor: tuple[float, int] | None = None
+            # Wall clock of pts 0: frames leave in real time. aiortc sends
+            # whatever recv() returns at once, so a file source (all frames
+            # ready) would go out in a burst the panel drops (local fix)
+            self._clock: float | None = None
 
         def set_source(self, player_track: Any) -> None:
             self._source = player_track
@@ -493,6 +497,14 @@ def _create_switchable_audio_track() -> Any:
             self._pts += frame.samples
             return frame
 
+        async def _pace(self) -> None:
+            now = time.monotonic()
+            if self._clock is None or now - (self._clock + self._pts / AUDIO_RATE) > 0.5:
+                self._clock = now - self._pts / AUDIO_RATE  # start, or fell far behind
+            delay = self._clock + self._pts / AUDIO_RATE - now
+            if delay > 0:
+                await asyncio.sleep(delay)
+
         async def recv(self) -> Any:
             while self._source and not self._pending:
                 try:
@@ -505,10 +517,9 @@ def _create_switchable_audio_track() -> Any:
                     self._source = None
                     break
                 self._normalize(frame)
+            await self._pace()
             if self._pending:
                 return self._stamp(self._pending.popleft())
-
-            await asyncio.sleep(0.02)
             return self._stamp(_silence())
 
     return _Track()
