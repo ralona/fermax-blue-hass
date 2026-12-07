@@ -13,7 +13,7 @@
   "requirements": [
     "firebase-messaging>=0.4.5"
   ],
-  "version": "2.2.2",
+  "version": "3.0.0",
   "loggers": [
     "firebase_messaging",
     "pymediasoup",

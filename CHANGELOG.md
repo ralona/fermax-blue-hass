@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - Unreleased
+
+### Added
+- **Calls in Home Assistant**: `camera.*_live_camera` shows the panel live (video and audio) through go2rtc. Opened while it rings it shows the visitor; opened otherwise it wakes the panel (auto-on). With the Labs feature *Two-way audio* (Home Assistant 2026.12+, HTTPS) its **Start talking** button answers the call and sends your voice to the panel.
+- **Answer** and **Hang up** buttons per monitor. During a call answered in Home Assistant the door buttons open the door of that call.
+- **`fermax_blue.send_audio`** action: answers if needed and plays an audio file through the panel speaker. Audio goes out at real time, and starts 3 s after answering, when the panel speaker is ready.
+- **Voice volume at the panel** (`number.*_voice_volume_at_the_panel`, 0-18 dB, default 9) with a soft limiter.
+- **Transcription** of the visitor in calls answered by Home Assistant (`switch.*_transcribe_calls`, off by default): `sensor.*_transcript` and the `fermax_blue_transcription` event, using the speech-to-text engine of the preferred Assist pipeline. Home Assistant's own messages are not transcribed.
+- README: doorbell notification example with an **Answer** button that opens the call screen.
+
+### Changed
+- If the push connection fails at startup, the integration retries after 2 minutes.
+
+### Notes
+- The live call code is adapted from [bvis/fermax-blue-hass](https://github.com/bvis/fermax-blue-hass) (MIT); see `THIRD_PARTY_NOTICES.md`.
+
 ## [2.2.2] - 2026-12-04
 
 ### Added

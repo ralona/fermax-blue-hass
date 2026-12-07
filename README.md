@@ -10,6 +10,9 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Real-time Doorbell**: Event entity fired the moment someone rings, with the door (exterior/interior)
 - **Visitor Photo**: Image entity with a frame of the live video, ~3-4 s after the ring
 - **Mute Calls**: Switch to stop calls reaching Home Assistant (e.g. at night)
+- **Calls in Home Assistant** (v3.0.0+): watch the panel live, answer, talk and hang up from Home Assistant, like a phone call
+- **Voice messages**: play an audio file through the panel speaker (e.g. "Who is it?"), with adjustable volume
+- **Transcription**: what the visitor says, as text, using the speech-to-text engine of your Assist pipeline
 - **HACS Compatible**: Can be installed and updated through HACS
 
 ## Installation
@@ -79,18 +82,44 @@ Each monitor gets these entities (IDs shown for an English install with a monito
 | `event.a32_doorbell` | Fires **the moment someone rings** (`ring`) and when the call ends (`fin_llamada`). Attributes: `puerta` (door name, e.g. Exterior/Interior), `clave_puerta` (door key: `GENERAL`, `ZERO`…), `id_llamada` and, on `fin_llamada`, `perdida` (missed). |
 | `image.a32_last_visitor` | Photo of the visitor taken from the **live video while it rings** (~3-4 s after the ring). Attributes: `puerta`, `origen` (`directo` or `registro`), `segundos_tras_timbre`. |
 | `switch.a32_mute_calls_in_home_assistant` | Stops calls reaching Home Assistant (e.g. at night). The monitor and phones keep ringing. |
-| `button.a32_<door>_open_door` | Opens that door. |
+| `button.a32_<door>_open_door` | Opens that door. During a call answered in Home Assistant it opens the door of that call. |
 
-### Example: doorbell notification with photo and "Open door" button
+### Calls in Home Assistant (v3.0.0+)
 
-Sends a notification to your phone **as soon as someone rings**, with the door they are calling from, updates it with the photo a few seconds later (without ringing again), and adds a button that opens **the door that is ringing**.
+Home Assistant can take the doorbell call like the Fermax app does: see the visitor, answer, talk, open the door and hang up.
+
+| Entity | What it does |
+|---|---|
+| `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. |
+| `button.a32_answer_call` | Answers the ringing call from Home Assistant. |
+| `button.a32_hang_up` | Ends the call. Closing the camera does not hang up; if you do not, the panel ends the call after its conversation time (~90 s). |
+| `number.a32_voice_volume_at_the_panel` | Gain (0-18 dB, default 9) for what Home Assistant says through the panel speaker. A limiter avoids distortion. |
+| `switch.a32_transcribe_calls` | Transcribes what the visitor says in calls answered by Home Assistant (off by default). |
+| `sensor.a32_transcript` | Last sentence of the visitor; attribute `conversacion` has the whole call. Each sentence also fires the `fermax_blue_transcription` event. |
+
+Action **`fermax_blue.send_audio`** (target: the camera, field `file`) answers the call if needed and plays an audio file through the panel speaker, e.g. a recorded "Who is it?". The file must be in a folder Home Assistant may read (`/media`, or `allowlist_external_dirs`).
+
+Requirements:
+- **go2rtc** (included in Home Assistant with `default_config`), for the live video in the browser and the app.
+- **Talking from the camera:** Home Assistant **2026.12+** with **Settings → System → Labs → Two-way audio** turned on, and Home Assistant opened over **HTTPS** (browsers and the apps only give the microphone to secure connections; Home Assistant Cloud or your own certificate both work).
+- **Transcription:** a speech-to-text engine in your preferred Assist pipeline (**Settings → Voice assistants**), e.g. Home Assistant Cloud or Whisper. Tell visitors their voice may be transcribed where the law requires it.
+
+Notes:
+- Only calls answered by Home Assistant can be transcribed: the panel sends its audio only to the device that answers.
+
+### Example: doorbell notification with photo, "Answer" and "Open door" buttons
+
+Sends a notification to your phone **as soon as someone rings**, with the door they are calling from, updates it with the photo a few seconds later (without ringing again), and adds two buttons:
+
+- **📞 Answer**: opens Home Assistant on the live camera of the panel. Press **Start talking** and the call is answered: you see and hear the visitor and they hear you, like a phone call. End it with **Hang up** (`button.a32_hang_up`). Needs the requirements of [Calls in Home Assistant](#calls-in-home-assistant-v300). Tapping the notification itself opens the same screen.
+- **Open**: opens **the door that is ringing**.
 
 1. Go to **Settings → Automations & Scenes → Create automation → ⋮ → Edit in YAML** and paste the automation below.
 2. Replace `notify.mobile_app_my_phone` with your phone's notify action (**Developer tools → Actions**, search `notify.mobile_app`).
 3. Check the entity IDs of your monitor and doors (**Settings → Devices & services → Fermax Blue**) and adapt the `doors` map: each `AccessDoorKey` (`GENERAL`, `ZERO`…) points to the button of that door.
 
 ```yaml
-alias: "Doorbell: notification with photo and open door"
+alias: "Doorbell: notification with photo, answer and open door"
 mode: parallel
 triggers:
   - trigger: state
@@ -118,9 +147,11 @@ actions:
               button: "{{ doors.get(trigger.to_state.attributes.clave_puerta, '') }}"
               title: "🔔 Someone at the {{ door | lower }} door"
               message: "{{ now().strftime('%H:%M:%S') }}"
+              call_screen: "/?more-info-entity-id=camera.a32_live_camera"
               buttons: >-
-                {{ [{'action': 'FERMAX_OPEN:' ~ button, 'title': 'Open ' ~ (door | lower)}]
-                   if button else [] }}
+                {{ [{'action': 'URI', 'title': '📞 Answer', 'uri': call_screen}]
+                   + ([{'action': 'FERMAX_OPEN:' ~ button, 'title': 'Open ' ~ (door | lower)}]
+                      if button else []) }}
           - action: notify.mobile_app_my_phone
             data:
               title: "{{ title }}"
@@ -131,6 +162,8 @@ actions:
                 importance: high
                 priority: high
                 ttl: 0
+                clickAction: "{{ call_screen }}"  # Android: tap opens the call
+                url: "{{ call_screen }}"  # iOS
                 actions: "{{ buttons }}"
           # Wait for the photo of this call (live video, ~3-4 s)
           - wait_template: >-
@@ -149,6 +182,8 @@ actions:
                 priority: high
                 ttl: 0
                 alert_once: true  # do not ring again
+                clickAction: "{{ call_screen }}"
+                url: "{{ call_screen }}"
                 actions: "{{ buttons }}"
                 image: "/api/image_proxy/image.a32_last_visitor?t={{ now().timestamp() | int }}"
 
@@ -180,6 +215,7 @@ actions:
 Notes:
 - **Several monitors:** add their `event.*_doorbell` to the trigger and use `{{ trigger.entity_id }}` to pick the matching image, buttons and `tag`.
 - **Security:** the allow-list in the second branch means the notification can only press the door buttons you list there.
+- **Answer** is a link, not an action: it only opens the camera, and the call is answered when you press **Start talking**. Pressing it after the call ended shows the panel without calling anyone.
 - **Lock screen:** Android lets you press notification buttons on the lock screen. If you prefer to unlock first, set it on the notification channel (*Doorbell*) in Android settings.
 - The photo arrives ~3-4 s after the ring. If live video is not available on your system, it arrives when the call ends (the integration falls back to the call log photo).
 
