@@ -90,9 +90,9 @@ Home Assistant can take the doorbell call like the Fermax app does: see the visi
 
 | Entity | What it does |
 |---|---|
-| `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. |
+| `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. Attributes: `sonando` (a call is ringing), `descolgada` (answered by Home Assistant). |
 | `button.a32_answer_call` | Answers the ringing call from Home Assistant. |
-| `button.a32_hang_up` | Ends the call. Closing the camera does not hang up; if you do not, the panel ends the call after its conversation time (~90 s). |
+| `button.a32_hang_up` | Ends the call. Closing the camera also ends it, 5 s after the last viewer closes it. |
 | `number.a32_voice_volume_at_the_panel` | Gain (0-18 dB, default 9) for what Home Assistant says through the panel speaker. A limiter avoids distortion. |
 | `switch.a32_transcribe_calls` | Transcribes what the visitor says in calls answered by Home Assistant (off by default). |
 | `sensor.a32_transcript` | Last sentence of the visitor; attribute `conversacion` has the whole call. Each sentence also fires the `fermax_blue_transcription` event. |
@@ -125,6 +125,7 @@ Sends a notification to your phone **as soon as someone rings**, with the door t
 
 - **📞 Answer**: opens Home Assistant on the live camera of the panel. Press **Start talking** and the call is answered: you see and hear the visitor and they hear you, like a phone call. End it with **Hang up** (`button.a32_hang_up`). Needs the requirements of [Calls in Home Assistant](#calls-in-home-assistant-v300). Tapping the notification itself opens the same screen.
 - **Open**: opens **the door that is ringing**.
+- **💬 Reply**: type a text in the notification and the panel says it aloud (it answers the call). See [automatic replies](#example-automatic-replies-and-what-the-visitor-says-in-the-notification) for more.
 
 1. Go to **Settings → Automations & Scenes → Create automation → ⋮ → Edit in YAML** and paste the automation below.
 2. Replace `notify.mobile_app_my_phone` with your phone's notify action (**Developer tools → Actions**, search `notify.mobile_app`).
@@ -141,6 +142,11 @@ triggers:
   - trigger: event
     event_type: mobile_app_notification_action
     id: open
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: FERMAX_REPLY_A32
+    id: reply
 actions:
   - choose:
       # 1) Someone rings: notify at once, then add the photo
@@ -163,7 +169,9 @@ actions:
               buttons: >-
                 {{ [{'action': 'URI', 'title': '📞 Answer', 'uri': call_screen}]
                    + ([{'action': 'FERMAX_OPEN:' ~ button, 'title': 'Open ' ~ (door | lower)}]
-                      if button else []) }}
+                      if button else [])
+                   + [{'action': 'FERMAX_REPLY_A32', 'title': '💬 Reply',
+                       'behavior': 'textInput', 'textInputButtonTitle': 'Say it'}] }}
           - action: notify.mobile_app_my_phone
             data:
               title: "{{ title }}"
@@ -222,14 +230,123 @@ actions:
                 tag: fermax_a32
                 channel: Doorbell
                 alert_once: true
+
+      # 3) "Reply" typed in the notification: the panel says it
+      - conditions:
+          - condition: trigger
+            id: reply
+          - condition: template
+            value_template: "{{ (trigger.event.data.reply_text | default('')) | trim != '' }}"
+        sequence:
+          - action: fermax_blue.say
+            target:
+              entity_id: camera.a32_live_camera
+            data:
+              message: "{{ trigger.event.data.reply_text | trim }}"
 ```
 
 Notes:
 - **Several monitors:** add their `event.*_doorbell` to the trigger and use `{{ trigger.entity_id }}` to pick the matching image, buttons and `tag`.
 - **Security:** the allow-list in the second branch means the notification can only press the door buttons you list there.
+- **Android shows at most 3 buttons** per notification: Answer, Open and Reply fill them.
 - **Answer** is a link, not an action: it only opens the camera, and the call is answered when you press **Start talking**. Pressing it after the call ended shows the panel without calling anyone.
 - **Lock screen:** Android lets you press notification buttons on the lock screen. If you prefer to unlock first, set it on the notification channel (*Doorbell*) in Android settings.
 - The photo arrives ~3-4 s after the ring. If live video is not available on your system, it arrives when the call ends (the integration falls back to the call log photo).
+
+### Example: automatic replies, and what the visitor says in the notification
+
+With `fermax_blue.say` Home Assistant can answer the visitor by itself, and with transcription on, what the visitor answers appears in the notification of the [example above](#example-doorbell-notification-with-photo-answer-and-open-door-buttons) (same `tag`, so it updates that notification instead of sending another one). The first notification is not delayed: these automations run next to it.
+
+Keep in mind:
+- **Replying answers the call**: the monitor and the phones stop ringing, as when someone picks up. Do it only when that is what you want (nobody home, at night…).
+- The panel speaker opens ~3 s after answering; the message starts then. The ring lasts ~30 s, so there is time for a reply and an answer from the visitor.
+- **Transcription** needs `switch.a32_transcribe_calls` on and a speech-to-text engine (see [Calls in Home Assistant](#calls-in-home-assistant-v300)). Only calls answered by Home Assistant are transcribed. Tell visitors their voice may be transcribed where the law requires it.
+
+**1) Nobody home: answer and ask the visitor to leave the parcel**
+
+```yaml
+alias: "Doorbell: automatic reply when nobody is home"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: event.a32_doorbell
+    not_from: unavailable
+conditions:
+  - condition: template
+    value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
+  - condition: numeric_state  # nobody home
+    entity_id: zone.home
+    below: 1
+actions:
+  - delay: 8  # give someone at home a chance to answer first
+  - condition: state  # still ringing: nobody answered on the monitor or a phone
+    entity_id: camera.a32_live_camera
+    attribute: sonando
+    state: true
+  - action: fermax_blue.say
+    target:
+      entity_id: camera.a32_live_camera
+    data:
+      message: "Hello. Nobody can come to the door now. If it is a parcel, please leave it with the concierge. Thank you."
+```
+
+**2) Ask who it is, and put the answer in the notification**
+
+```yaml
+alias: "Doorbell: ask who it is"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: event.a32_doorbell
+    not_from: unavailable
+conditions:
+  - condition: template
+    value_template: "{{ trigger.to_state.attributes.event_type == 'ring' }}"
+  - condition: time  # only at night, for example
+    after: "22:00:00"
+    before: "08:00:00"
+actions:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.a32_transcribe_calls
+  - action: fermax_blue.say
+    target:
+      entity_id: camera.a32_live_camera
+    data:
+      message: "Hello, who is it?"
+```
+
+```yaml
+alias: "Doorbell: what the visitor says, in the notification"
+mode: queued
+triggers:
+  - trigger: event
+    event_type: fermax_blue_transcription
+actions:
+  - action: notify.mobile_app_my_phone
+    data:
+      title: "🗣️ Visitor at the door"
+      message: "{{ state_attr('sensor.a32_transcript', 'conversacion') | map(attribute='texto') | join(' · ') if state_attr('sensor.a32_transcript', 'conversacion') else trigger.event.data.text }}"
+      data:
+        tag: fermax_a32  # updates the doorbell notification
+        channel: Doorbell
+        alert_once: true
+        image: "/api/image_proxy/image.a32_last_visitor?t={{ now().timestamp() | int }}"
+        clickAction: "/?more-info-entity-id=camera.a32_live_camera"
+        url: "/?more-info-entity-id=camera.a32_live_camera"
+        actions:
+          - action: URI
+            title: "📞 Answer"
+            uri: "/?more-info-entity-id=camera.a32_live_camera"
+          - action: FERMAX_OPEN:button.a32_exterior_open_door
+            title: "Open exterior"
+          - action: FERMAX_REPLY_A32
+            title: "💬 Reply"
+            behavior: textInput
+            textInputButtonTitle: "Say it"
+```
+
+The buttons of this notification are handled by the doorbell automation above. With several monitors, use the `device_id` of the `fermax_blue_transcription` event to pick the right entities and `tag`.
 
 > Tip: configure the integration with a **guest user** of your installation, since Home Assistant becomes one more push destination of that user.
 

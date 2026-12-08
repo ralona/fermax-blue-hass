@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Voice volume at the panel** (`number.*_voice_volume_at_the_panel`, 0-18 dB, default 9) with a soft limiter.
 - **Transcription** of the visitor in calls answered by Home Assistant (`switch.*_transcribe_calls`, off by default): `sensor.*_transcript` and the `fermax_blue_transcription` event, using the speech-to-text engine of the preferred Assist pipeline. Home Assistant's own messages are not transcribed.
 - README: doorbell notification example with an **Answer** button that opens the call screen.
+- README: **💬 Reply** button in the doorbell notification (typed text said at the panel), automatic replies (nobody home, "who is it?") and what the visitor says added to the notification.
+- Camera attributes `sonando` and `descolgada` documented.
 
 ### Changed
 - If the push connection fails at startup, the integration retries after 2 minutes.
