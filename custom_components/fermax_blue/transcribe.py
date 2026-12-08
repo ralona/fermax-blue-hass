@@ -133,6 +133,21 @@ def stt_engine_and_language(hass: HomeAssistant) -> tuple[str | None, str]:
         return None, language
 
 
+def engine_language(hass: HomeAssistant, engine: Any, language: str) -> str | None:
+    """The engine's own tag for the language ("es" -> "es-ES"), None if it has none.
+
+    The fallback engine gets Home Assistant's language ("es"), but engines such as
+    Home Assistant Cloud only take region tags ("es-ES") and reject the audio otherwise.
+    """
+    supported = list(getattr(engine, "supported_languages", None) or [])
+    if not supported or language in supported:
+        return language
+    from homeassistant.util import language as language_util
+
+    matches = language_util.matches(language, supported, hass.config.country)
+    return matches[0] if matches else None
+
+
 async def async_transcribe(hass: HomeAssistant, pcm: bytes, rate: int) -> str | None:
     """Text of one utterance, or None when no engine is set up or it understood nothing."""
     from homeassistant.components import stt
@@ -146,6 +161,14 @@ async def async_transcribe(hass: HomeAssistant, pcm: bytes, rate: int) -> str | 
     engine = stt.async_get_speech_to_text_engine(hass, engine_id)
     if engine is None:
         _LOGGER.warning("Fermax Blue: speech-to-text engine %s not found", engine_id)
+        return None
+    language = engine_language(hass, engine, language)
+    if language is None:
+        _LOGGER.warning(
+            "Fermax Blue: speech-to-text engine %s does not support %s",
+            engine_id,
+            hass.config.language,
+        )
         return None
     metadata = stt.SpeechMetadata(
         language=language,

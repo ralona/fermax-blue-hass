@@ -136,3 +136,18 @@ async def test_own_message_echo_is_not_transcribed(hass: HomeAssistant):
                 feed(_frame(amp, i * FRAME), RATE)
         await hass.async_block_till_done()
         stt.assert_awaited_once()
+
+
+async def test_engine_language_matches_region_tags(hass: HomeAssistant):
+    """Cloud speech-to-text only takes "es-ES": "es" from the fallback must map to it."""
+    from types import SimpleNamespace
+
+    from custom_components.fermax_blue.transcribe import engine_language
+
+    hass.config.country = "ES"
+    cloud = SimpleNamespace(supported_languages=["en-US", "es-MX", "es-ES", "es-US"])
+    assert engine_language(hass, cloud, "es") == "es-ES"
+    assert engine_language(hass, cloud, "es-ES") == "es-ES"
+    assert engine_language(hass, cloud, "eu") is None
+    assert engine_language(hass, SimpleNamespace(supported_languages=["es"]), "es") == "es"
+    assert engine_language(hass, SimpleNamespace(), "es") == "es"
