@@ -10,7 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, EVENT_CALL, EVENT_CALL_END, SIGNAL_CALL
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 
 
 async def async_setup_entry(
@@ -36,6 +36,7 @@ class FermaxDoorbellEvent(EventEntity):
         self._entry = entry
         self._device_id = monitor["device_id"]
         self._attr_unique_id = f"{entry.entry_id}_{self._device_id}_timbre"
+        self.entity_id = english_entity_id("event", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_added_to_hass(self) -> None:

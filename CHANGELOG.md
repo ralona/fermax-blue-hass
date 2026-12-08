@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - If the push connection fails at startup, the integration retries after 2 minutes.
+- **Entity IDs in English** (beta.3) whatever the language of Home Assistant (`event.a32_doorbell`, `camera.a32_live_camera`, `button.a32_answer_call`…); the names shown stay translated. Existing Spanish IDs (`event.a32_timbre`, `camera.a32_camara_en_directo`…) are renamed on startup; IDs changed by hand are kept. **Update automations, scripts and dashboards that use the old Spanish IDs.**
+- README: credits for the projects this integration builds on, and how to mute only one of several intercoms.
 
 ### Fixed
 - **Call delay** (beta.2): the audio to the viewer and to the panel no longer falls behind during the call. Every short stall of Home Assistant used to add delay that never went away (5-10 s after a minute, measured in a simulation: +0.8 s per 0.8 s stall). Now silence goes out on time while the panel says nothing, and audio that piled up is dropped, so the delay stays around 0.1 s.

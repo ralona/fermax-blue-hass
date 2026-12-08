@@ -10,7 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_LIVE
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 
 
 async def async_setup_entry(
@@ -39,6 +39,7 @@ class FermaxTranscriptSensor(SensorEntity):
         self._control = control
         self._entry_id = entry.entry_id
         self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_transcripcion"
+        self.entity_id = english_entity_id("sensor", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
         self._seen = 0
 

@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 import voluptuous as vol
 
 from .const import DOMAIN, SIGNAL_LIVE
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 from .webrtc_bridge import webrtc_stream_source
 
 try:  # Home Assistant 2026.x: two-way audio (Labs preview feature of the camera)
@@ -64,6 +64,7 @@ class FermaxLiveCamera(Camera):
         self._control = control
         self._entry_id = entry.entry_id
         self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_camara"
+        self.entity_id = english_entity_id("camera", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_added_to_hass(self) -> None:

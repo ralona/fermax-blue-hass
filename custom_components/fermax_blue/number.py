@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 
 
 async def async_setup_entry(
@@ -48,6 +48,7 @@ class FermaxPanelVolume(RestoreNumber):
     def __init__(self, entry: ConfigEntry, control: Any, monitor: dict[str, Any], home_id: str) -> None:
         self._control = control
         self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_volumen_placa"
+        self.entity_id = english_entity_id("number", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_added_to_hass(self) -> None:

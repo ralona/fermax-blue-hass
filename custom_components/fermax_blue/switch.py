@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ class FermaxMuteSwitch(SwitchEntity):
         self._integration = listener.integration
         self._device_id = monitor["device_id"]
         self._attr_unique_id = f"{entry.entry_id}_{self._device_id}_silenciar"
+        self.entity_id = english_entity_id("switch", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_update(self) -> None:
@@ -90,6 +91,7 @@ class FermaxTranscribeSwitch(SwitchEntity, RestoreEntity):
     def __init__(self, entry: ConfigEntry, control: Any, monitor: dict[str, Any], home_id: str) -> None:
         self._control = control
         self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_transcribir"
+        self.entity_id = english_entity_id("switch", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_added_to_hass(self) -> None:

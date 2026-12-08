@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
+from .entity import async_migrate_entity_ids
 from .fermax_integration import FermaxBlueIntegration
 from .call_control import FermaxCallControl
 from .push import FermaxPushListener
@@ -75,6 +76,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     else:
         _setup_call_controls(hass, entry, listener, integration)
     
+    # Older versions named the entity IDs in the language of Home Assistant
+    async_migrate_entity_ids(hass, entry.entry_id)
+
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     

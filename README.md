@@ -75,13 +75,13 @@ automation:
 
 ### Doorbell entities (v2.2.0+)
 
-Each monitor gets these entities (IDs shown for an English install with a monitor named `A32`; in Spanish they are `event.a32_timbre`, `image.a32_ultima_visita`…):
+Each monitor gets these entities (IDs shown for a monitor named `A32`). Since v3.0.0 the entity IDs are in English whatever the language of Home Assistant, so automations work the same everywhere; the names you see stay translated. Installs that had Spanish IDs (`event.a32_timbre`, `image.a32_ultima_visita`…) are renamed automatically; IDs you changed yourself are kept.
 
 | Entity | What it does |
 |---|---|
 | `event.a32_doorbell` | Fires **the moment someone rings** (`ring`) and when the call ends (`fin_llamada`). Attributes: `puerta` (door name, e.g. Exterior/Interior), `clave_puerta` (door key: `GENERAL`, `ZERO`…), `id_llamada` and, on `fin_llamada`, `perdida` (missed). |
 | `image.a32_last_visitor` | Photo of the visitor taken from the **live video while it rings** (~3-4 s after the ring). Attributes: `puerta`, `origen` (`directo` or `registro`), `segundos_tras_timbre`. |
-| `switch.a32_mute_calls_in_home_assistant` | Stops calls reaching Home Assistant (e.g. at night). The monitor and phones keep ringing. |
+| `switch.a32_mute_calls_in_home_assistant` | Stops calls reaching Home Assistant (e.g. at night). The monitor and phones keep ringing. Each monitor has its own switch: with two intercoms, turn it on only for the one you do not want notifications from. |
 | `button.a32_<door>_open_door` | Opens that door. During a call answered in Home Assistant it opens the door of that call. |
 
 ### Calls in Home Assistant (v3.0.0+)
@@ -298,4 +298,13 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Credits
 
-Based on the excellent work by [marcosav](https://github.com/marcosav/fermax-blue-intercom) for understanding the Fermax Blue API.
+This integration stands on the work of these projects. Thank you!
+
+| Project | What it gave this integration |
+|---|---|
+| [marcosav/fermax-blue-intercom](https://github.com/marcosav/fermax-blue-intercom) | How the Fermax Blue API works: sign-in, devices and opening doors. |
+| [bvis/fermax-blue-hass](https://github.com/bvis/fermax-blue-hass) | The live call: video, audio, talk-back and answering through the Fermax signaling server. `streaming.py` and `webrtc_bridge.py` are adapted from it (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). |
+| [sdb9696/firebase-messaging](https://github.com/sdb9696/firebase-messaging) | Receiving the doorbell push notifications in real time. |
+| [aiortc/aiortc](https://github.com/aiortc/aiortc) | WebRTC in Python: the audio and video of the call. |
+| [skymaze/pymediasoup](https://github.com/skymaze/pymediasoup) | The mediasoup client used to join the Fermax video room. |
+| [miguelgrinberg/python-socketio](https://github.com/miguelgrinberg/python-socketio) | The connection to the Fermax signaling server. |

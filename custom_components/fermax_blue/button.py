@@ -12,7 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, ENTITY_OPEN_DOOR, SIGNAL_LIVE
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 from .fermax_integration import FermaxBlueIntegration
 
 _LOGGER = logging.getLogger(__name__)
@@ -151,6 +151,7 @@ class _CallButton(ButtonEntity):
     def __init__(self, entry: ConfigEntry, control: Any, monitor: Dict[str, Any], home_id: str) -> None:
         self._control = control
         self._attr_unique_id = f"{entry.entry_id}_{monitor['device_id']}_{self._attr_translation_key}"
+        self.entity_id = english_entity_id("button", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
     async def async_added_to_hass(self) -> None:

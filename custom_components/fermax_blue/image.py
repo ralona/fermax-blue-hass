@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, SIGNAL_PHOTO
-from .entity import monitor_device_info
+from .entity import english_entity_id, monitor_device_info
 
 _LOGGER = logging.getLogger(__name__)
 STORE_VERSION = 1
@@ -44,6 +44,7 @@ class FermaxLastVisitorImage(ImageEntity):
         self._device_id = monitor["device_id"]
         self._image: bytes | None = None
         self._attr_unique_id = f"{entry.entry_id}_{self._device_id}_ultima_visita"
+        self.entity_id = english_entity_id("image", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
         self._attr_extra_state_attributes = {}
         # The last photo survives restarts (a few tens of KB in .storage)
