@@ -299,3 +299,71 @@ async def test_panel_volume_sets_session_gain(hass: HomeAssistant):
         await control.ensure_stream()
         gain = FakeSession.instances[-1].kwargs["out_gain"]()
         assert abs(gain - 10 ** (12 / 20)) < 1e-9
+
+
+async def _watched_ring(hass, stack):
+    _, listener, control = await _setup(hass, stack)
+    stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+    listener._on_push({"data": _push("Call", "room-1")}, "0:1", None)
+    viewer = object()
+    control.viewer_opened(viewer)
+    session = await control.ensure_stream()
+    return control, session, viewer
+
+
+def _later(hass, seconds):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+
+
+async def test_closing_the_camera_leaves_the_call(hass: HomeAssistant):
+    with ExitStack() as stack:
+        control, session, viewer = await _watched_ring(hass, stack)
+        assert await control.pickup()
+        control.viewer_closed(viewer)
+        _later(hass, 2)
+        await hass.async_block_till_done()
+        assert not session.stopped  # a short grace for reconnects
+        _later(hass, 6)
+        await hass.async_block_till_done()
+        assert session.stopped and control.stream_session is None
+
+
+async def test_reopening_the_camera_keeps_the_call(hass: HomeAssistant):
+    with ExitStack() as stack:
+        control, session, viewer = await _watched_ring(hass, stack)
+        control.viewer_closed(viewer)
+        control.viewer_opened(object())  # page reload / app back in front
+        _later(hass, 10)
+        await hass.async_block_till_done()
+        assert not session.stopped
+
+
+async def test_another_viewer_keeps_the_call(hass: HomeAssistant):
+    with ExitStack() as stack:
+        control, session, viewer = await _watched_ring(hass, stack)
+        control.viewer_opened(object())
+        control.viewer_closed(viewer)
+        _later(hass, 10)
+        await hass.async_block_till_done()
+        assert not session.stopped
+
+
+async def test_message_to_the_visitor_finishes_before_leaving(hass: HomeAssistant):
+    import time
+
+    with ExitStack() as stack:
+        control, session, viewer = await _watched_ring(hass, stack)
+        session.playing_until = time.monotonic() + 30
+        control.viewer_closed(viewer)
+        _later(hass, 10)
+        await hass.async_block_till_done()
+        assert not session.stopped
+        session.playing_until = 0.0
+        _later(hass, 40)
+        await hass.async_block_till_done()
+        assert session.stopped

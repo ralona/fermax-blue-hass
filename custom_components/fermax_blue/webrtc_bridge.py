@@ -295,6 +295,7 @@ class WebRtcPeer:
                     continue
                 data = msg.json()
                 if data.get("type") == "webrtc/offer":
+                    self._coordinator.viewer_opened(self)
                     await pc.setRemoteDescription(
                         RTCSessionDescription(sdp=data["value"], type="offer")
                     )
@@ -395,6 +396,7 @@ class WebRtcPeer:
         if self._closed:
             return
         self._closed = True
+        self._coordinator.viewer_closed(self)
         for track in (self._video, self._audio):
             if track is not None:
                 track.stop()

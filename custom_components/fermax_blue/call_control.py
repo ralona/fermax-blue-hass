@@ -52,6 +52,9 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_OUT_GAIN_DB = 9.0  # speech at -18 dBFS is faint on the panel speaker
 WAKE_FAILED_SHOWN = 10.0  # s the red wake-up bar stays after a failure
 AUTOON_CONFLICT_RETRIES = (2, 4, 8)  # s between auto-on retries on 409
+# s after the last viewer closes the camera before leaving the call: a viewer
+# that reconnects (page reload, app back in front) keeps it
+VIEWER_LEAVE_GRACE = 5.0
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -92,6 +95,8 @@ class FermaxCallControl:
         self._wake: tuple[str, float] | None = None
         self._wake_lock = asyncio.Lock()
         self._stop_unsub: Callable[[], None] | None = None
+        self._viewers: set[object] = set()
+        self._viewers_gone_unsub: Callable[[], None] | None = None
         self._last_photo: bytes | None = None
         self._unsub_photo: Callable[[], None] | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -363,8 +368,56 @@ class FermaxCallControl:
 
         self._stop_unsub = async_call_later(self.hass, seconds + 5, _expire)
 
+    # ------------------------------------------------------------------
+    # Viewers: closing the camera leaves the call
+    # ------------------------------------------------------------------
+
+    @callback
+    def viewer_opened(self, viewer: object) -> None:
+        """A WebRTC viewer opened the camera."""
+        self._viewers.add(viewer)
+        if self._viewers_gone_unsub:
+            self._viewers_gone_unsub()
+            self._viewers_gone_unsub = None
+
+    @callback
+    def viewer_closed(self, viewer: object) -> None:
+        """A WebRTC viewer closed the camera: the last one leaves the call."""
+        if viewer not in self._viewers:
+            return
+        self._viewers.discard(viewer)
+        if not self._viewers:
+            self._leave_when_unwatched(VIEWER_LEAVE_GRACE)
+
+    @callback
+    def _leave_when_unwatched(self, delay: float) -> None:
+        if self._viewers_gone_unsub:
+            self._viewers_gone_unsub()
+
+        @callback
+        def _expire(_now: Any) -> None:
+            self._viewers_gone_unsub = None
+            session = self._session
+            if self._viewers:
+                return
+            if session is None:
+                if self._wake_lock.locked():  # still joining: leave once it is up
+                    self._leave_when_unwatched(1.0)
+                return
+            playing = getattr(session, "playing_until", 0.0) - time.monotonic()
+            if playing > 0:  # a message to the visitor is still going out
+                self._leave_when_unwatched(playing)
+                return
+            _LOGGER.info("Fermax Blue: camera closed, leaving the call")
+            self._spawn(self.stop_stream(), "viewer_left")
+
+        self._viewers_gone_unsub = async_call_later(self.hass, delay, _expire)
+
     @callback
     def _clear_session(self) -> None:
+        if self._viewers_gone_unsub:
+            self._viewers_gone_unsub()
+            self._viewers_gone_unsub = None
         if self._stop_unsub:
             self._stop_unsub()
             self._stop_unsub = None
