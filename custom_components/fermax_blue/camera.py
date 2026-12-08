@@ -6,7 +6,10 @@ nobody rang. Talking (the first microphone packet) answers the call.
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import os
 from typing import Any
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
@@ -20,6 +23,7 @@ import voluptuous as vol
 
 from .const import DOMAIN, SIGNAL_LIVE
 from .entity import english_entity_id, monitor_device_info
+from .tts_audio import async_tts_file
 from .webrtc_bridge import webrtc_stream_source
 
 try:  # Home Assistant 2026.x: two-way audio (Labs preview feature of the camera)
@@ -40,6 +44,15 @@ async def async_setup_entry(
         return  # no push channel: no rooms to join
     entity_platform.async_get_current_platform().async_register_entity_service(
         "send_audio", {vol.Required("file"): cv.string}, "async_send_audio"
+    )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "say",
+        {
+            vol.Required("message"): cv.string,
+            vol.Optional("tts_entity"): cv.string,
+            vol.Optional("language"): cv.string,
+        },
+        "async_say",
     )
     integration = hass.data[DOMAIN][entry.entry_id].integration
     home_id = integration.get_home_info().get("id", "unknown")
@@ -130,3 +143,29 @@ class FermaxLiveCamera(Camera):
         session = self._control.stream_session
         if session is None or not await session.send_audio(file):
             raise HomeAssistantError(f"No se pudo reproducir {file} en el telefonillo")
+
+    async def async_say(
+        self, message: str, tts_entity: str | None = None, language: str | None = None
+    ) -> None:
+        """Say a text through the panel, answering the ringing call if needed."""
+        # The voice is made while the call is answered: the panel speaker needs ~3 s anyway
+        voice = asyncio.ensure_future(async_tts_file(self.hass, message, tts_entity, language))
+        path: str | None = None
+        try:
+            if not self._control.picked_up and not await self._control.answer():
+                raise HomeAssistantError("No hay ninguna llamada en curso ni sonando")
+            path = await voice
+            session = self._control.stream_session
+            if session is None or not await session.send_audio(path):
+                raise HomeAssistantError("No se pudo decir el mensaje en el telefonillo")
+        finally:
+            if path is None:  # failed before playing: the file may still be on its way
+                with contextlib.suppress(Exception):
+                    path = await voice
+            if path:
+                await self.hass.async_add_executor_job(_remove, path)
+
+
+def _remove(path: str) -> None:
+    with contextlib.suppress(OSError):
+        os.remove(path)

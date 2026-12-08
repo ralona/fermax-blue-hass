@@ -80,6 +80,24 @@
           "description": "Ruta del archivo de audio (mp3, wav…) dentro de una carpeta permitida, como /media."
         }
       }
+    },
+    "say": {
+      "name": "Decir en la placa",
+      "description": "Dice un texto por la placa de la calle con texto a voz. Descuelga la llamada que suena si hace falta.",
+      "fields": {
+        "message": {
+          "name": "Mensaje",
+          "description": "Lo que dice la placa."
+        },
+        "tts_entity": {
+          "name": "Voz",
+          "description": "Motor de texto a voz. Por defecto, el del asistente de voz preferido."
+        },
+        "language": {
+          "name": "Idioma",
+          "description": "Idioma de la voz, por ejemplo es. Por defecto, el del asistente de voz o el del motor."
+        }
+      }
     }
   }
 }

@@ -80,6 +80,24 @@
           "description": "Path of the audio file (mp3, wav…) inside an allowed folder such as /media."
         }
       }
+    },
+    "say": {
+      "name": "Say at the door",
+      "description": "Says a text through the street panel with text-to-speech. Answers the ringing call if needed.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "What the panel says."
+        },
+        "tts_entity": {
+          "name": "Voice",
+          "description": "Text-to-speech engine. By default the one of the preferred voice assistant."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Language of the voice, for example es. By default the one of the voice assistant or of the engine."
+        }
+      }
     }
   }
 }

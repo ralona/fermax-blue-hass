@@ -367,3 +367,50 @@ async def test_message_to_the_visitor_finishes_before_leaving(hass: HomeAssistan
         _later(hass, 40)
         await hass.async_block_till_done()
         assert session.stopped
+
+
+async def test_say_answers_speaks_and_cleans_up(hass: HomeAssistant):
+    import os
+
+    import pytest
+    from homeassistant.exceptions import HomeAssistantError
+
+    made: list[str] = []
+    seen: dict[str, str] = {}
+
+    async def fake_tts(hass, message, engine=None, language=None):
+        from custom_components.fermax_blue import tts_audio
+
+        with patch("homeassistant.components.tts.generate_media_source_id", return_value="media-source://tts/x") as gen, \
+                patch("homeassistant.components.tts.async_get_media_source_audio", AsyncMock(return_value=("mp3", b"ID3audio"))):
+            path = await tts_audio.async_tts_file(hass, message, engine or "tts.voz", language)
+            seen.update(message=gen.call_args.args[1], engine=gen.call_args.kwargs["engine"])
+        made.append(path)
+        return path
+
+    class Recorder(FakeSession):
+        async def send_audio(self, path: str) -> bool:
+            self.sent = path
+            self.sent_bytes = open(path, "rb").read()
+            return self.picked_up
+
+    with ExitStack() as stack:
+        _, listener, control = await _setup(hass, stack)
+        stack.enter_context(patch("custom_components.fermax_blue.streaming.FermaxStreamSession", Recorder))
+        stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
+        stack.enter_context(patch("custom_components.fermax_blue.camera.async_tts_file", fake_tts))
+        camera = next(s.entity_id for s in hass.states.async_all("camera"))
+
+        with pytest.raises(HomeAssistantError):  # nothing ringing
+            await hass.services.async_call(DOMAIN, "say", {"entity_id": camera, "message": "Hola"}, blocking=True)
+        assert made and not os.path.exists(made[-1])  # no file left behind
+
+        listener._on_push({"data": _push("Call", "room-11")}, "0:13", None)
+        await hass.services.async_call(
+            DOMAIN, "say", {"entity_id": camera, "message": "Déjelo en el buzón", "tts_entity": "tts.google_es"},
+            blocking=True,
+        )
+        session = FakeSession.instances[-1]
+        assert session.picked_up and session.sent_bytes == b"ID3audio"
+        assert seen == {"message": "Déjelo en el buzón", "engine": "tts.google_es"}
+        assert not os.path.exists(session.sent)

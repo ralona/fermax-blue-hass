@@ -99,6 +99,18 @@ Home Assistant can take the doorbell call like the Fermax app does: see the visi
 
 Action **`fermax_blue.send_audio`** (target: the camera, field `file`) answers the call if needed and plays an audio file through the panel speaker, e.g. a recorded "Who is it?". The file must be in a folder Home Assistant may read (`/media`, or `allowlist_external_dirs`).
 
+Action **`fermax_blue.say`** (target: the camera, field `message`) does the same with a text: Home Assistant's text-to-speech turns it into voice, by default with the voice of your preferred voice assistant (Settings → Voice assistants); `tts_entity` and `language` choose another one. The panel speaker opens about 3 s after answering, so the message starts then.
+
+```yaml
+action: fermax_blue.say
+target:
+  entity_id: camera.a32_live_camera
+data:
+  message: "Please leave it in the mailbox. Thank you."
+```
+
+Closing the camera leaves the call: 5 s after the last viewer closes it, Home Assistant leaves the room (an answered call is hung up), instead of staying until the ring or the conversation times out.
+
 Requirements:
 - **go2rtc** (included in Home Assistant with `default_config`), for the live video in the browser and the app.
 - **Talking from the camera:** Home Assistant **2026.12+** with **Settings → System → Labs → Two-way audio** turned on, and Home Assistant opened over **HTTPS** (browsers and the apps only give the microphone to secure connections; Home Assistant Cloud or your own certificate both work). A local `http://` address is not enough, also in the app at home: see [Cannot talk to the panel](#cannot-talk-to-the-panel-no-start-talking-button-or-a-microphone-error).

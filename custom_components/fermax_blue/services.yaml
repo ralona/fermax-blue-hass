@@ -9,3 +9,27 @@ send_audio:
       example: /media/mensaje.mp3
       selector:
         text:
+
+say:
+  target:
+    entity:
+      integration: fermax_blue
+      domain: camera
+  fields:
+    message:
+      required: true
+      example: Déjelo en el buzón, por favor. Gracias.
+      selector:
+        text:
+          multiline: true
+    tts_entity:
+      required: false
+      example: tts.google_translate_es_es
+      selector:
+        entity:
+          domain: tts
+    language:
+      required: false
+      example: es
+      selector:
+        text:
