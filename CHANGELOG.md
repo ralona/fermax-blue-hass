@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - If the push connection fails at startup, the integration retries after 2 minutes.
 - **Entity IDs in English** (beta.3) whatever the language of Home Assistant (`event.a32_doorbell`, `camera.a32_live_camera`, `button.a32_answer_call`…); the names shown stay translated. Existing Spanish IDs (`event.a32_timbre`, `camera.a32_camara_en_directo`…) are renamed on startup; IDs changed by hand are kept. **Update automations, scripts and dashboards that use the old Spanish IDs.**
+- **Enable calls in Home Assistant** switch (beta.5) replaces **Mute calls in Home Assistant** and works the other way round: on means that calls reach Home Assistant. It has a new ID, `switch.*_enable_calls_in_home_assistant`, and the old switch is removed. What you had set in Fermax is kept. **Update automations, scripts and dashboards that use `switch.*_mute_calls_in_home_assistant`, and swap `turn_on` and `turn_off` in them.**
+- The **Answer** button (beta.5) is hidden by default: **Start talking** on the camera also answers. `button.*_answer_call` still works in automations, and you can show it again in the entity settings.
 - README: credits for the projects this integration builds on, and how to mute only one of several intercoms.
 - **Closing the camera leaves the call**: 5 s after the last viewer closes `camera.*_live_camera` Home Assistant leaves the room (an answered call is hung up), instead of staying connected until the ring or the conversation times out (30/90 s). Reopening within those 5 s, or another open viewer, keeps it; a message being played with `send_audio` finishes first.
 

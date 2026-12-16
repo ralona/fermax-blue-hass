@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_component import async_update_entity
 
 from custom_components.fermax_blue.const import DOMAIN
 from custom_components.fermax_blue.push import _decrypt_push, _header_param
@@ -191,16 +192,33 @@ async def test_ring_fires_event_with_door_and_then_photo(hass: HomeAssistant):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_mute_switch(hass: HomeAssistant):
+async def test_calls_switch_is_the_opposite_of_fermax_mute(hass: HomeAssistant):
     await _setup(hass)
     switch_id = next(s.entity_id for s in hass.states.async_all("switch"))
-    assert hass.states.get(switch_id).state == "off"
+    assert switch_id == "switch.a32_enable_calls_in_home_assistant"
+    assert hass.states.get(switch_id).state == "on"  # not muted in Fermax
     integration_cls = "custom_components.fermax_blue.fermax_integration.FermaxBlueIntegration"
-    with patch(f"{integration_cls}.set_muted", AsyncMock()) as set_muted, \
-         patch(f"{integration_cls}.get_muted", AsyncMock(return_value=True)):
+    fermax = {"muted": False}  # what the server has stored
+
+    async def _set(device_id, token, muted):
+        fermax["muted"] = muted
+
+    async def _get(device_id, token):
+        return fermax["muted"]
+
+    with patch(f"{integration_cls}.set_muted", AsyncMock(side_effect=_set)) as set_muted, \
+         patch(f"{integration_cls}.get_muted", AsyncMock(side_effect=_get)):
+        await hass.services.async_call("switch", "turn_off", {"entity_id": switch_id}, blocking=True)
+        set_muted.assert_awaited_once_with(MONITOR, "fcm-token", True)
+        assert hass.states.get(switch_id).state == "off"
+        assert hass.states.get(switch_id).attributes["icon"] == "mdi:bell-off"
+        set_muted.reset_mock()
         await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id}, blocking=True)
-    set_muted.assert_awaited_once_with(MONITOR, "fcm-token", True)
-    assert hass.states.get(switch_id).state == "on"
+        set_muted.assert_awaited_once_with(MONITOR, "fcm-token", False)
+        assert hass.states.get(switch_id).state == "on"
+        fermax["muted"] = True  # muted from elsewhere
+        await async_update_entity(hass, switch_id)
+        assert hass.states.get(switch_id).state == "off"
 
 
 async def test_photo_never_taken_from_another_call(hass: HomeAssistant):

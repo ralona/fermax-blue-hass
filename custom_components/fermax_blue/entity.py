@@ -19,7 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 ENTITY_NAMES: dict[str, tuple[str, str]] = {
     "timbre": ("Doorbell", "Timbre"),
     "ultima_visita": ("Last visitor", "Última visita"),
-    "silenciar_llamadas": ("Mute calls in Home Assistant", "Silenciar llamadas en Home Assistant"),
+    "activar_llamadas": ("Enable calls in Home Assistant", "Activar llamadas en Home Assistant"),
     "transcribir": ("Transcribe calls", "Transcribir llamadas"),
     "camara": ("Live camera", "Cámara en directo"),
     "descolgar": ("Answer call", "Descolgar"),
@@ -31,7 +31,7 @@ ENTITY_NAMES: dict[str, tuple[str, str]] = {
 _UNIQUE_ID_KEYS: dict[str, str] = {
     "timbre": "timbre",
     "ultima_visita": "ultima_visita",
-    "silenciar": "silenciar_llamadas",
+    "activar_llamadas": "activar_llamadas",
     "transcribir": "transcribir",
     "camara": "camara",
     "descolgar": "descolgar",
@@ -74,6 +74,23 @@ def async_migrate_entity_ids(hass: HomeAssistant, entry_id: str) -> None:
                 ent_reg.async_update_entity(entry.entity_id, new_entity_id=new_id)
                 _LOGGER.info("Fermax Blue: entity %s renamed to %s", entry.entity_id, new_id)
             break
+
+
+@callback
+def async_migrate_call_entities(hass: HomeAssistant, entry_id: str) -> None:
+    """Adapt the entities of installs older than 3.0.0-beta.5 (runs once).
+
+    - The "mute calls" switch is removed. Its replacement means the opposite, so
+      it has another ID: an automation that muted must not enable calls unnoticed.
+    - The answer button is hidden: "Start talking" on the camera answers too. It
+      still works in automations, and the user can show it again.
+    """
+    ent_reg = er.async_get(hass)
+    for entry in er.async_entries_for_config_entry(ent_reg, entry_id):
+        if entry.unique_id.endswith("_silenciar"):
+            ent_reg.async_remove(entry.entity_id)
+        elif entry.unique_id.endswith("_descolgar") and entry.hidden_by is None:
+            ent_reg.async_update_entity(entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
 
 
 def monitor_device_info(monitor: dict[str, Any], home_id: str) -> DeviceInfo:

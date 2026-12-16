@@ -16,7 +16,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
-from .entity import async_migrate_entity_ids
+from .entity import async_migrate_call_entities, async_migrate_entity_ids
 from .fermax_integration import FermaxBlueIntegration
 from .call_control import FermaxCallControl
 from .push import FermaxPushListener
@@ -29,6 +29,16 @@ PLATFORMS: list[Platform] = [
 ]
 DATA_WEBRTC_TOKENS = "webrtc_tokens"
 PUSH_RETRY_SECONDS = 120
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Update the entities of an older version."""
+    if entry.version > 1:
+        return False  # made by a newer, incompatible version
+    if entry.minor_version < 2:
+        async_migrate_call_entities(hass, entry.entry_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

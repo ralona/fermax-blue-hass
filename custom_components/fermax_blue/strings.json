@@ -39,8 +39,8 @@
       }
     },
     "switch": {
-      "silenciar_llamadas": {
-        "name": "Mute calls in Home Assistant"
+      "activar_llamadas": {
+        "name": "Enable calls in Home Assistant"
       },
       "transcribir": {
         "name": "Transcribe calls"

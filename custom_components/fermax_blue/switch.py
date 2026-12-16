@@ -1,4 +1,4 @@
-"""Mute calls in Home Assistant (Fermax "Do not disturb" for this client only)."""
+"""Calls in Home Assistant on/off (Fermax "Do not disturb" for this client only)."""
 from __future__ import annotations
 
 import logging
@@ -24,11 +24,11 @@ async def async_setup_entry(
     coordinator = hass.data[DOMAIN][entry.entry_id]
     listener = hass.data[DOMAIN].get(f"{entry.entry_id}_push")
     if listener is None or not listener.fcm_token:
-        return  # push not available: muting has no meaning without it
+        return  # push not available: no calls to switch on or off
     integration = coordinator.integration
     home_id = integration.get_home_info().get("id", "unknown")
     async_add_entities(
-        (FermaxMuteSwitch(entry, listener, monitor, home_id) for monitor in integration.get_monitors()),
+        (FermaxCallsSwitch(entry, listener, monitor, home_id) for monitor in integration.get_monitors()),
         update_before_add=True,
     )
     async_add_entities(
@@ -38,35 +38,41 @@ async def async_setup_entry(
     )
 
 
-class FermaxMuteSwitch(SwitchEntity):
-    """While on, Fermax stops sending calls to Home Assistant. The monitor and phones still ring."""
+class FermaxCallsSwitch(SwitchEntity):
+    """While on, calls reach Home Assistant. Off only mutes them here: the monitor and phones still ring.
+
+    Fermax stores the opposite (muted), so the state is inverted on the way in and out.
+    """
 
     _attr_has_entity_name = True
-    _attr_translation_key = "silenciar_llamadas"
-    _attr_icon = "mdi:bell-off"
+    _attr_translation_key = "activar_llamadas"
 
     def __init__(self, entry: ConfigEntry, listener: Any, monitor: dict[str, Any], home_id: str) -> None:
         self._listener = listener
         self._integration = listener.integration
         self._device_id = monitor["device_id"]
-        self._attr_unique_id = f"{entry.entry_id}_{self._device_id}_silenciar"
+        self._attr_unique_id = f"{entry.entry_id}_{self._device_id}_activar_llamadas"
         self.entity_id = english_entity_id("switch", monitor, self._attr_translation_key)
         self._attr_device_info = monitor_device_info(monitor, home_id)
 
+    @property
+    def icon(self) -> str:
+        return "mdi:bell-off" if self.is_on is False else "mdi:bell-ring"
+
     async def async_update(self) -> None:
         try:
-            self._attr_is_on = await self._integration.get_muted(self._device_id, self._listener.fcm_token)
+            self._attr_is_on = not await self._integration.get_muted(self._device_id, self._listener.fcm_token)
             self._attr_available = True
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not read Fermax mute state: %s", err)
             self._attr_available = False
 
-    async def _set(self, muted: bool) -> None:
+    async def _set(self, enabled: bool) -> None:
         try:
-            await self._integration.set_muted(self._device_id, self._listener.fcm_token, muted)
+            await self._integration.set_muted(self._device_id, self._listener.fcm_token, not enabled)
         except Exception as err:
-            raise HomeAssistantError(f"No se pudo cambiar el silencio de Fermax: {err}") from err
-        self._attr_is_on = muted
+            raise HomeAssistantError(f"No se pudo cambiar el aviso de llamadas de Fermax: {err}") from err
+        self._attr_is_on = enabled
         self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:

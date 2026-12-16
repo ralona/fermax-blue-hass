@@ -173,10 +173,12 @@ class FermaxAnswerButton(_CallButton):
     """Answer the ringing call from Home Assistant (the monitor and phones stop ringing).
 
     Talk through the camera; without a microphone the visitor hears silence.
+    Hidden by default: "Start talking" on the camera answers too. For automations.
     """
 
     _attr_translation_key = "descolgar"
     _attr_icon = "mdi:phone-in-talk"
+    _attr_entity_registry_visible_default = False
 
     async def async_press(self) -> None:
         if not await self._control.answer():

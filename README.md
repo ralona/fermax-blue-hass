@@ -9,7 +9,7 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Door Control**: Individual button entities for each door with "Open Door" action
 - **Real-time Doorbell**: Event entity fired the moment someone rings, with the door (exterior/interior)
 - **Visitor Photo**: Image entity with a frame of the live video, ~3-4 s after the ring
-- **Mute Calls**: Switch to stop calls reaching Home Assistant (e.g. at night)
+- **Enable Calls**: Switch to choose whether calls reach Home Assistant (e.g. off at night)
 - **Calls in Home Assistant** (v3.0.0+): watch the panel live, answer, talk and hang up from Home Assistant, like a phone call
 - **Voice messages**: play an audio file through the panel speaker (e.g. "Who is it?"), with adjustable volume
 - **Transcription**: what the visitor says, as text, using the speech-to-text engine of your Assist pipeline
@@ -81,7 +81,7 @@ Each monitor gets these entities (IDs shown for a monitor named `A32`). Since v3
 |---|---|
 | `event.a32_doorbell` | Fires **the moment someone rings** (`ring`) and when the call ends (`fin_llamada`). Attributes: `puerta` (door name, e.g. Exterior/Interior), `clave_puerta` (door key: `GENERAL`, `ZERO`…), `id_llamada` and, on `fin_llamada`, `perdida` (missed). |
 | `image.a32_last_visitor` | Photo of the visitor taken from the **live video while it rings** (~3-4 s after the ring). Attributes: `puerta`, `origen` (`directo` or `registro`), `segundos_tras_timbre`. |
-| `switch.a32_mute_calls_in_home_assistant` | Stops calls reaching Home Assistant (e.g. at night). The monitor and phones keep ringing. Each monitor has its own switch: with two intercoms, turn it on only for the one you do not want notifications from. |
+| `switch.a32_enable_calls_in_home_assistant` | On: calls reach Home Assistant. Turn it off to stop them (e.g. at night); the monitor and phones keep ringing. Each monitor has its own switch: with two intercoms, turn it off only for the one you do not want notifications from. |
 | `button.a32_<door>_open_door` | Opens that door. During a call answered in Home Assistant it opens the door of that call. |
 
 ### Calls in Home Assistant (v3.0.0+)
@@ -91,7 +91,7 @@ Home Assistant can take the doorbell call like the Fermax app does: see the visi
 | Entity | What it does |
 |---|---|
 | `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. Attributes: `sonando` (a call is ringing), `descolgada` (answered by Home Assistant). |
-| `button.a32_answer_call` | Answers the ringing call from Home Assistant. |
+| `button.a32_answer_call` | Answers the ringing call from Home Assistant, without your microphone. Hidden by default, because **Start talking** on the camera also answers; use it in automations. |
 | `button.a32_hang_up` | Ends the call. Closing the camera also ends it, 5 s after the last viewer closes it. |
 | `number.a32_voice_volume_at_the_panel` | Gain (0-18 dB, default 9) for what Home Assistant says through the panel speaker. A limiter avoids distortion. |
 | `switch.a32_transcribe_calls` | Transcribes what the visitor says in calls answered by Home Assistant (off by default). |
