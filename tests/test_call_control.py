@@ -427,3 +427,23 @@ async def test_camera_tells_when_somebody_is_watching(hass: HomeAssistant):
         assert hass.states.get(camera).attributes["mirando"] is False
         await control.async_stop()
         control._clear_session()
+
+
+def test_call_transports_never_use_stun():
+    """Without iceServers=[] aiortc asks a public STUN server: up to 5 s lost per transport."""
+    import ast
+    from pathlib import Path
+
+    from custom_components.fermax_blue import const
+
+    found = 0
+    for name in ("live.py", "streaming.py"):
+        tree = ast.parse((Path(const.__file__).parent / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in (
+                "createRecvTransport", "createSendTransport",
+            ):
+                servers = {k.arg: ast.unparse(k.value) for k in node.keywords}.get("iceServers")
+                assert servers == "[]", f"{name}:{node.lineno}"
+                found += 1
+    assert found == 4

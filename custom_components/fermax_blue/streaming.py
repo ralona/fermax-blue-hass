@@ -1140,6 +1140,7 @@ class FermaxStreamSession:
             iceParameters=IceParameters(**ice_params),
             iceCandidates=[IceCandidate(**c) for c in ice_candidates],
             dtlsParameters=DtlsParameters(**dtls_params),
+            iceServers=[],  # no STUN: can stall 5 s per transport, see live.py
         )
 
         # Handle transport connect callback
@@ -1193,6 +1194,7 @@ class FermaxStreamSession:
                 iceParameters=IceParameters(**audio_ice),
                 iceCandidates=[IceCandidate(**c) for c in audio_candidates],
                 dtlsParameters=DtlsParameters(**audio_dtls),
+                iceServers=[],  # no STUN: can stall 5 s per transport, see live.py
             )
 
             @self._recv_audio_transport.on("connect")  # type: ignore[untyped-decorator]
@@ -1214,6 +1216,7 @@ class FermaxStreamSession:
             iceParameters=IceParameters(**send_ice),
             iceCandidates=[IceCandidate(**c) for c in send_candidates],
             dtlsParameters=DtlsParameters(**send_dtls),
+            iceServers=[],  # no STUN: can stall 5 s per transport, see live.py
             sctpParameters=None,
         )
 

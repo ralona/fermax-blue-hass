@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Call delay** (beta.2): the audio to the viewer and to the panel no longer falls behind during the call. Every short stall of Home Assistant used to add delay that never went away (5-10 s after a minute, measured in a simulation: +0.8 s per 0.8 s stall). Now silence goes out on time while the panel says nothing, and audio that piled up is dropped, so the delay stays around 0.1 s.
 - **Transcription with Home Assistant Cloud** (beta.4): when the preferred voice assistant has no speech-to-text engine, the fallback engine got the plain language ("es"), which Home Assistant Cloud rejects (it only takes "es-ES", "es-MX"…). The language is now matched to the engine's own tags, preferring the country set in Home Assistant.
 - **Transcription** (beta.6): sentences that speech-to-text engines such as Whisper make up from noise ("Subtítulos por la comunidad de Amara.org", "Thanks for watching") are no longer taken as words of the visitor.
+- **Slow start of live calls** (beta.7): joining a call no longer asks a public STUN server for the address of Home Assistant, which Fermax does not need. On computers with several network interfaces each of the three connections of a call could wait 5 s for it, so the first words were heard up to 15 s late.
 
 ### Notes
 - The live call code is adapted from [bvis/fermax-blue-hass](https://github.com/bvis/fermax-blue-hass) (MIT); see `THIRD_PARTY_NOTICES.md`.
