@@ -21,7 +21,6 @@ TRANSLATIONS = Path(__file__).parent.parent / "custom_components" / "fermax_blue
 
 ENGLISH_IDS = {
     "camera.a32_live_camera",
-    "button.a32_answer_call",
     "button.a32_hang_up",
     "event.a32_doorbell",
     "image.a32_last_visitor",
@@ -90,7 +89,7 @@ async def test_old_spanish_ids_are_renamed_but_custom_ones_kept(hass: HomeAssist
 
     ids = {e.entity_id for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)}
     assert {
-        "camera.a32_live_camera", "button.a32_answer_call", "event.a32_doorbell",
+        "camera.a32_live_camera", "event.a32_doorbell",
         "switch.a32_enable_calls_in_home_assistant", "number.a32_voice_volume_at_the_panel",
     } <= ids
     assert "button.puerta_colgar" in ids
@@ -98,7 +97,7 @@ async def test_old_spanish_ids_are_renamed_but_custom_ones_kept(hass: HomeAssist
     assert not any(i.endswith(("camara_en_directo", "a32_descolgar", "a32_timbre")) for i in ids)
 
 
-async def test_update_removes_mute_switch_and_hides_answer_once(hass: HomeAssistant):
+async def test_update_removes_mute_switch_and_answer_button(hass: HomeAssistant):
     entry = _entry(hass)
     ent_reg = er.async_get(hass)
     for domain, suffix, object_id in (
@@ -112,25 +111,34 @@ async def test_update_removes_mute_switch_and_hides_answer_once(hass: HomeAssist
         )
     await _setup(hass, entry)
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert ent_reg.async_get("switch.a32_mute_calls_in_home_assistant") is None
     assert hass.states.get("switch.a32_mute_calls_in_home_assistant") is None
     assert hass.states.get("switch.a32_enable_calls_in_home_assistant").state == "on"
-    answer = ent_reg.async_get("button.a32_answer_call")
-    assert answer.hidden_by is er.RegistryEntryHider.INTEGRATION
-    assert hass.states.get("button.a32_answer_call") is not None  # still usable
-    assert ent_reg.async_get("button.a32_hang_up").hidden_by is None
+    assert ent_reg.async_get("button.a32_answer_call") is None
+    assert hass.states.get("button.a32_answer_call") is None
+    assert ent_reg.async_get("button.a32_hang_up") is not None
 
-    # Shown again by the user: a restart does not hide it
-    ent_reg.async_update_entity("button.a32_answer_call", hidden_by=None)
-    assert await hass.config_entries.async_unload(entry.entry_id)
+
+async def test_update_from_beta5_removes_hidden_answer_button(hass: HomeAssistant):
+    entry = _entry(hass)
+    hass.config_entries.async_update_entry(entry, minor_version=2)
+    ent_reg = er.async_get(hass)
+    for suffix, object_id in (("descolgar", "a32_answer_call"), ("activar_llamadas", "puerta_llamadas")):
+        ent_reg.async_get_or_create(
+            "button" if suffix == "descolgar" else "switch", DOMAIN,
+            f"{entry.entry_id}_{MONITOR}_{suffix}", suggested_object_id=object_id, config_entry=entry,
+            hidden_by=er.RegistryEntryHider.INTEGRATION if suffix == "descolgar" else None,
+        )
     await _setup(hass, entry)
-    assert ent_reg.async_get("button.a32_answer_call").hidden_by is None
+    assert entry.minor_version == 3
+    assert ent_reg.async_get("button.a32_answer_call") is None
+    assert ent_reg.async_get("switch.puerta_llamadas") is not None  # the rest is kept
 
 
-async def test_new_install_hides_answer(hass: HomeAssistant):
+async def test_new_install_has_no_answer_button(hass: HomeAssistant):
     entry = _entry(hass)
     await _setup(hass, entry)
     ent_reg = er.async_get(hass)
-    assert ent_reg.async_get("button.a32_answer_call").hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert ent_reg.async_get("button.a32_answer_call") is None
     assert ent_reg.async_get("button.a32_hang_up").hidden_by is None

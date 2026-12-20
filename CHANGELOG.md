@@ -9,26 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Calls in Home Assistant**: `camera.*_live_camera` shows the panel live (video and audio) through go2rtc. Opened while it rings it shows the visitor; opened otherwise it wakes the panel (auto-on). With the Labs feature *Two-way audio* (Home Assistant 2026.12+, HTTPS) its **Start talking** button answers the call and sends your voice to the panel.
-- **Answer** and **Hang up** buttons per monitor. During a call answered in Home Assistant the door buttons open the door of that call.
+- **Hang up** button per monitor. During a call answered in Home Assistant the door buttons open the door of that call.
 - **`fermax_blue.send_audio`** action: answers if needed and plays an audio file through the panel speaker. Audio goes out at real time, and starts 3 s after answering, when the panel speaker is ready.
 - **`fermax_blue.say`** action (beta.4): says a text through the panel with text-to-speech (voice of the preferred voice assistant, or `tts_entity`/`language`), answering the ringing call if needed.
 - **Voice volume at the panel** (`number.*_voice_volume_at_the_panel`, 0-18 dB, default 9) with a soft limiter.
 - **Transcription** of the visitor in calls answered by Home Assistant (`switch.*_transcribe_calls`, off by default): `sensor.*_transcript` and the `fermax_blue_transcription` event, using the speech-to-text engine of the preferred Assist pipeline. Home Assistant's own messages are not transcribed.
 - README: doorbell notification example with an **Answer** button that opens the call screen.
 - README: **💬 Reply** button in the doorbell notification (typed text said at the panel), automatic replies (nobody home, "who is it?") and what the visitor says added to the notification.
-- Camera attributes `sonando` and `descolgada` documented.
+- Camera attributes `sonando` and `descolgada` documented, and new `mirando` (beta.6): somebody has the camera open. The automatic reply example of the README uses it to hang up without cutting off someone who is talking.
 
 ### Changed
 - If the push connection fails at startup, the integration retries after 2 minutes.
 - **Entity IDs in English** (beta.3) whatever the language of Home Assistant (`event.a32_doorbell`, `camera.a32_live_camera`, `button.a32_answer_call`…); the names shown stay translated. Existing Spanish IDs (`event.a32_timbre`, `camera.a32_camara_en_directo`…) are renamed on startup; IDs changed by hand are kept. **Update automations, scripts and dashboards that use the old Spanish IDs.**
 - **Enable calls in Home Assistant** switch (beta.5) replaces **Mute calls in Home Assistant** and works the other way round: on means that calls reach Home Assistant. It has a new ID, `switch.*_enable_calls_in_home_assistant`, and the old switch is removed. What you had set in Fermax is kept. **Update automations, scripts and dashboards that use `switch.*_mute_calls_in_home_assistant`, and swap `turn_on` and `turn_off` in them.**
-- The **Answer** button (beta.5) is hidden by default: **Start talking** on the camera also answers. `button.*_answer_call` still works in automations, and you can show it again in the entity settings.
+- The **Answer** button of earlier betas is removed (beta.6): **Start talking** on the camera, `fermax_blue.say` and `fermax_blue.send_audio` answer by themselves. **Remove `button.*_answer_call` from automations, scripts and dashboards that use it.**
 - README: credits for the projects this integration builds on, and how to mute only one of several intercoms.
 - **Closing the camera leaves the call**: 5 s after the last viewer closes `camera.*_live_camera` Home Assistant leaves the room (an answered call is hung up), instead of staying connected until the ring or the conversation times out (30/90 s). Reopening within those 5 s, or another open viewer, keeps it; a message being played with `send_audio` finishes first.
 
 ### Fixed
 - **Call delay** (beta.2): the audio to the viewer and to the panel no longer falls behind during the call. Every short stall of Home Assistant used to add delay that never went away (5-10 s after a minute, measured in a simulation: +0.8 s per 0.8 s stall). Now silence goes out on time while the panel says nothing, and audio that piled up is dropped, so the delay stays around 0.1 s.
 - **Transcription with Home Assistant Cloud** (beta.4): when the preferred voice assistant has no speech-to-text engine, the fallback engine got the plain language ("es"), which Home Assistant Cloud rejects (it only takes "es-ES", "es-MX"…). The language is now matched to the engine's own tags, preferring the country set in Home Assistant.
+- **Transcription** (beta.6): sentences that speech-to-text engines such as Whisper make up from noise ("Subtítulos por la comunidad de Amara.org", "Thanks for watching") are no longer taken as words of the visitor.
 
 ### Notes
 - The live call code is adapted from [bvis/fermax-blue-hass](https://github.com/bvis/fermax-blue-hass) (MIT); see `THIRD_PARTY_NOTICES.md`.

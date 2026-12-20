@@ -90,8 +90,7 @@ Home Assistant can take the doorbell call like the Fermax app does: see the visi
 
 | Entity | What it does |
 |---|---|
-| `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. Attributes: `sonando` (a call is ringing), `descolgada` (answered by Home Assistant). |
-| `button.a32_answer_call` | Answers the ringing call from Home Assistant, without your microphone. Hidden by default, because **Start talking** on the camera also answers; use it in automations. |
+| `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. Attributes: `sonando` (a call is ringing), `descolgada` (answered by Home Assistant), `mirando` (somebody has the camera open). |
 | `button.a32_hang_up` | Ends the call. Closing the camera also ends it, 5 s after the last viewer closes it. |
 | `number.a32_voice_volume_at_the_panel` | Gain (0-18 dB, default 9) for what Home Assistant says through the panel speaker. A limiter avoids distortion. |
 | `switch.a32_transcribe_calls` | Transcribes what the visitor says in calls answered by Home Assistant (off by default). |
@@ -99,7 +98,7 @@ Home Assistant can take the doorbell call like the Fermax app does: see the visi
 
 Action **`fermax_blue.send_audio`** (target: the camera, field `file`) answers the call if needed and plays an audio file through the panel speaker, e.g. a recorded "Who is it?". The file must be in a folder Home Assistant may read (`/media`, or `allowlist_external_dirs`).
 
-Action **`fermax_blue.say`** (target: the camera, field `message`) does the same with a text: Home Assistant's text-to-speech turns it into voice, by default with the voice of your preferred voice assistant (Settings → Voice assistants); `tts_entity` and `language` choose another one. The panel speaker opens about 3 s after answering, so the message starts then.
+Action **`fermax_blue.say`** (target: the camera, field `message`) does the same with a text: Home Assistant's text-to-speech turns it into voice, by default with the voice of your preferred voice assistant (Settings → Voice assistants); `tts_entity` and `language` choose another one. The panel speaker opens about 3 s after answering, so the message starts then. The action ends when the message **starts**: to hang up afterwards, wait for as long as it lasts and then press `button.a32_hang_up` (otherwise the call stays open until the conversation times out, ~90 s).
 
 ```yaml
 action: fermax_blue.say
@@ -287,7 +286,15 @@ actions:
     target:
       entity_id: camera.a32_live_camera
     data:
-      message: "Hello. Nobody can come to the door now. If it is a parcel, please leave it with the concierge. Thank you."
+      message: "Hello. I can't come to the door right now. If it is a parcel, please leave it with the concierge. Thank you."
+  - delay: 20  # the message (~9 s) and some time for the visitor to reply
+  - condition: state  # do not hang up on someone talking from the camera
+    entity_id: camera.a32_live_camera
+    attribute: mirando
+    state: false
+  - action: button.press
+    target:
+      entity_id: button.a32_hang_up
 ```
 
 **2) Ask who it is, and put the answer in the notification**

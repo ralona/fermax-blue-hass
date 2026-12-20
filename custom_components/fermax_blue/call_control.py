@@ -145,6 +145,11 @@ class FermaxCallControl:
         return self._ring is not None
 
     @property
+    def watched(self) -> bool:
+        """Somebody has the camera open (and may be talking)."""
+        return bool(self._viewers)
+
+    @property
     def picked_up(self) -> bool:
         return bool(self.has_active_stream and self._session and self._session.picked_up)
 
@@ -379,6 +384,7 @@ class FermaxCallControl:
         if self._viewers_gone_unsub:
             self._viewers_gone_unsub()
             self._viewers_gone_unsub = None
+        self._notify()
 
     @callback
     def viewer_closed(self, viewer: object) -> None:
@@ -388,6 +394,7 @@ class FermaxCallControl:
         self._viewers.discard(viewer)
         if not self._viewers:
             self._leave_when_unwatched(VIEWER_LEAVE_GRACE)
+        self._notify()
 
     @callback
     def _leave_when_unwatched(self, delay: float) -> None:

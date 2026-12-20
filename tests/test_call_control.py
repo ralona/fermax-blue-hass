@@ -86,7 +86,7 @@ async def test_entities_created(hass: HomeAssistant):
         await _setup(hass, stack)
         assert any(s.entity_id.startswith("camera.") for s in hass.states.async_all("camera"))
         buttons = {s.entity_id for s in hass.states.async_all("button")}
-        assert any("descolgar" in b or "answer" in b for b in buttons)
+        assert not any("descolgar" in b or "answer" in b for b in buttons)
         assert any("colgar" in b or "hang_up" in b for b in buttons)
 
 
@@ -114,27 +114,20 @@ async def test_viewer_joins_ringing_call_without_answering(hass: HomeAssistant):
         assert session.stopped and control.stream_session is None
 
 
-async def test_answer_button_joins_and_picks_up(hass: HomeAssistant):
+async def test_answer_joins_and_picks_up(hass: HomeAssistant):
     with ExitStack() as stack:
         _, listener, control = await _setup(hass, stack)
         stack.enter_context(patch("custom_components.fermax_blue.push.async_grab_frame", AsyncMock(return_value=None)))
-        answer = next(s.entity_id for s in hass.states.async_all("button") if "descolgar" in s.entity_id or "answer" in s.entity_id)
-
         listener._on_push({"data": _push("Call", "room-2")}, "0:2", None)
-        await hass.services.async_call("button", "press", {"entity_id": answer}, blocking=True)
+        assert await control.answer()
         session = FakeSession.instances[-1]
         assert session.kwargs["room_id"] == "room-2" and session.picked_up
 
 
 async def test_answer_without_ring_fails(hass: HomeAssistant):
-    import pytest
-    from homeassistant.exceptions import HomeAssistantError
-
     with ExitStack() as stack:
-        await _setup(hass, stack)
-        answer = next(s.entity_id for s in hass.states.async_all("button") if "descolgar" in s.entity_id or "answer" in s.entity_id)
-        with pytest.raises(HomeAssistantError):
-            await hass.services.async_call("button", "press", {"entity_id": answer}, blocking=True)
+        _, _, control = await _setup(hass, stack)
+        assert not await control.answer()
         assert not FakeSession.instances
 
 
@@ -414,3 +407,23 @@ async def test_say_answers_speaks_and_cleans_up(hass: HomeAssistant):
         assert session.picked_up and session.sent_bytes == b"ID3audio"
         assert seen == {"message": "Déjelo en el buzón", "engine": "tts.google_es"}
         assert not os.path.exists(session.sent)
+
+
+async def test_camera_tells_when_somebody_is_watching(hass: HomeAssistant):
+    with ExitStack() as stack:
+        _, _, control = await _setup(hass, stack)
+        camera = next(s.entity_id for s in hass.states.async_all("camera"))
+        assert hass.states.get(camera).attributes["mirando"] is False
+        first, second = object(), object()
+        control.viewer_opened(first)
+        control.viewer_opened(second)
+        await hass.async_block_till_done()
+        assert hass.states.get(camera).attributes["mirando"] is True
+        control.viewer_closed(first)
+        await hass.async_block_till_done()
+        assert hass.states.get(camera).attributes["mirando"] is True
+        control.viewer_closed(second)
+        await hass.async_block_till_done()
+        assert hass.states.get(camera).attributes["mirando"] is False
+        await control.async_stop()
+        control._clear_session()

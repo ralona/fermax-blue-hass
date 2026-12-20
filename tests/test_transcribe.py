@@ -151,3 +151,54 @@ async def test_engine_language_matches_region_tags(hass: HomeAssistant):
     assert engine_language(hass, cloud, "eu") is None
     assert engine_language(hass, SimpleNamespace(supported_languages=["es"]), "es") == "es"
     assert engine_language(hass, SimpleNamespace(), "es") == "es"
+
+
+def test_invented_sentences_are_dropped():
+    from custom_components.fermax_blue.transcribe import drop_invented
+
+    for noise in (
+        "Subtítulos por la comunidad de Amara.org",  # real call, 2026-12-20
+        "Subtítulos realizados por la comunidad de Amara.org",
+        "Subtitles by the Amara.org community",
+        "¡Gracias por ver el vídeo!",
+        "¡Suscríbete al canal!",
+        "Thanks for watching!",
+    ):
+        assert drop_invented(noise) == "", noise
+    for speech in (
+        "Soy el repartidor, traigo un paquete.",
+        "Gracias.",
+        "Vale, muchas gracias. ¡Adiós!",
+        "Soy Amara, la vecina del segundo.",
+        "Gracias por abrir.",
+        "Vengo a ver el vídeo portero.",
+        "Traigo los subtítulos que pidió.",
+    ):
+        assert drop_invented(speech) == speech, speech
+    assert (
+        drop_invented("Traigo un paquete. Subtítulos por la comunidad de Amara.org")
+        == "Traigo un paquete."
+    )
+
+
+async def test_transcribe_returns_none_for_invented_text(hass: HomeAssistant):
+    from types import SimpleNamespace
+
+    from homeassistant.components import stt
+
+    from custom_components.fermax_blue.transcribe import async_transcribe
+
+    texts = iter(["Subtítulos por la comunidad de Amara.org", " Traigo un paquete "])
+
+    async def _process(metadata, stream):
+        async for _ in stream:
+            pass
+        return stt.SpeechResult(next(texts), stt.SpeechResultState.SUCCESS)
+
+    engine = SimpleNamespace(supported_languages=["es"], async_process_audio_stream=_process)
+    with (
+        patch("custom_components.fermax_blue.transcribe.stt_engine_and_language", return_value=("stt.x", "es")),
+        patch("homeassistant.components.stt.async_get_speech_to_text_engine", return_value=engine),
+    ):
+        assert await async_transcribe(hass, _frame(1000) * 50, RATE) is None
+        assert await async_transcribe(hass, _frame(1000) * 50, RATE) == "Traigo un paquete"

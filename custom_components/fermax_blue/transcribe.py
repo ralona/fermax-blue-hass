@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 import math
+import re
+import unicodedata
 from array import array
 from collections.abc import AsyncIterable, Callable
 from typing import Any
@@ -26,6 +28,33 @@ END_SILENCE_MS = 800  # an utterance ends after this much silence
 PRE_ROLL_MS = 300  # keep the start of the first syllable
 MIN_UTTERANCE_MS = 400  # shorter bursts are bangs and clicks, not words
 MAX_UTTERANCE_MS = 15000  # long talk is cut into pieces
+
+
+# Whisper was trained on subtitled videos: given noise without speech it writes
+# their credits ("Subtítulos por la comunidad de Amara.org" in a real call).
+# Only whole sentences that nobody says at a door; compared without accents.
+_INVENTED = re.compile(
+    r"""
+    .*\bamara\s?\.?\s?org\b.*
+    | (?:subtitulos|subtitulado|subtitles|subtitled|captions|sous-titres|untertitel|legendas)
+      \s(?:\w+\s)?(?:por|by|par|von|pela|de\sla\scomunidad)\b.*
+    | (?:muchas\s)?gracias\spor\sver\s(?:el|este|mi)\svideo.*
+    | (?:thanks|thank\syou)\sfor\swatching.*
+    | (?:no\solvides\s)?suscrib(?:ete|irte|anse)(?:\sal?\s(?:canal|mi\scanal|nuestro\scanal))?
+    """,
+    re.VERBOSE,
+)
+
+
+def drop_invented(text: str) -> str:
+    """The text without the sentences a speech-to-text engine makes up from noise."""
+    kept = []
+    for sentence in re.split(r"(?<=[.!?…])\s+", text.strip()):
+        plain = unicodedata.normalize("NFKD", sentence.casefold())
+        plain = "".join(c for c in plain if not unicodedata.combining(c)).strip(" .,!?¡¿…\"'[]()-")
+        if not _INVENTED.fullmatch(plain):
+            kept.append(sentence)
+    return " ".join(kept).strip()
 
 
 def _rms(pcm: bytes) -> float:
@@ -190,7 +219,10 @@ async def async_transcribe(hass: HomeAssistant, pcm: bytes, rate: int) -> str | 
     result = await process(metadata, _stream())
     if result.result != stt.SpeechResultState.SUCCESS or not (result.text or "").strip():
         return None
-    return result.text.strip()
+    text = drop_invented(result.text)
+    if not text:
+        _LOGGER.debug("Fermax Blue: transcription dropped, noise taken for words: %s", result.text)
+    return text or None
 
 
 @callback

@@ -35,9 +35,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Update the entities of an older version."""
     if entry.version > 1:
         return False  # made by a newer, incompatible version
-    if entry.minor_version < 2:
+    if entry.minor_version < 3:
         async_migrate_call_entities(hass, entry.entry_id)
-        hass.config_entries.async_update_entry(entry, minor_version=2)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
     return True
 
 

@@ -50,7 +50,6 @@ async def async_setup_entry(
     home_id = home_info.get("id", "unknown")
     for monitor in integration.get_monitors():
         if control := controls.get(monitor["device_id"]):
-            entities.append(FermaxAnswerButton(config_entry, control, monitor, home_id))
             entities.append(FermaxHangUpButton(config_entry, control, monitor, home_id))
 
     async_add_entities(entities)
@@ -167,22 +166,6 @@ class _CallButton(ButtonEntity):
     @property
     def available(self) -> bool:
         return self._control.available
-
-
-class FermaxAnswerButton(_CallButton):
-    """Answer the ringing call from Home Assistant (the monitor and phones stop ringing).
-
-    Talk through the camera; without a microphone the visitor hears silence.
-    Hidden by default: "Start talking" on the camera answers too. For automations.
-    """
-
-    _attr_translation_key = "descolgar"
-    _attr_icon = "mdi:phone-in-talk"
-    _attr_entity_registry_visible_default = False
-
-    async def async_press(self) -> None:
-        if not await self._control.answer():
-            raise HomeAssistantError("No hay ninguna llamada sonando que descolgar")
 
 
 class FermaxHangUpButton(_CallButton):

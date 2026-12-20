@@ -22,7 +22,6 @@ ENTITY_NAMES: dict[str, tuple[str, str]] = {
     "activar_llamadas": ("Enable calls in Home Assistant", "Activar llamadas en Home Assistant"),
     "transcribir": ("Transcribe calls", "Transcribir llamadas"),
     "camara": ("Live camera", "Cámara en directo"),
-    "descolgar": ("Answer call", "Descolgar"),
     "colgar": ("Hang up", "Colgar"),
     "volumen_placa": ("Voice volume at the panel", "Volumen en la placa"),
     "transcripcion": ("Transcript", "Transcripción"),
@@ -34,7 +33,6 @@ _UNIQUE_ID_KEYS: dict[str, str] = {
     "activar_llamadas": "activar_llamadas",
     "transcribir": "transcribir",
     "camara": "camara",
-    "descolgar": "descolgar",
     "colgar": "colgar",
     "volumen_placa": "volumen_placa",
     "transcripcion": "transcripcion",
@@ -78,19 +76,17 @@ def async_migrate_entity_ids(hass: HomeAssistant, entry_id: str) -> None:
 
 @callback
 def async_migrate_call_entities(hass: HomeAssistant, entry_id: str) -> None:
-    """Adapt the entities of installs older than 3.0.0-beta.5 (runs once).
+    """Remove the entities that 3.0.0 betas replaced (runs once per install).
 
     - The "mute calls" switch is removed. Its replacement means the opposite, so
       it has another ID: an automation that muted must not enable calls unnoticed.
-    - The answer button is hidden: "Start talking" on the camera answers too. It
-      still works in automations, and the user can show it again.
+    - The answer button is removed: "Start talking" on the camera, `say` and
+      `send_audio` answer by themselves.
     """
     ent_reg = er.async_get(hass)
     for entry in er.async_entries_for_config_entry(ent_reg, entry_id):
-        if entry.unique_id.endswith("_silenciar"):
+        if entry.unique_id.endswith(("_silenciar", "_descolgar")):
             ent_reg.async_remove(entry.entity_id)
-        elif entry.unique_id.endswith("_descolgar") and entry.hidden_by is None:
-            ent_reg.async_update_entity(entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
 
 
 def monitor_device_info(monitor: dict[str, Any], home_id: str) -> DeviceInfo:

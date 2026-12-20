@@ -108,7 +108,11 @@ class FermaxLiveCamera(Camera):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"sonando": self._control.ringing, "descolgada": self._control.picked_up}
+        return {
+            "sonando": self._control.ringing,
+            "descolgada": self._control.picked_up,
+            "mirando": self._control.watched,
+        }
 
     async def stream_source(self) -> str | None:
         return webrtc_stream_source(self.hass, self._control.webrtc_token)
