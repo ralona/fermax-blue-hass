@@ -355,6 +355,281 @@ actions:
 
 The buttons of this notification are handled by the doorbell automation above. With several monitors, use the `device_id` of the `fermax_blue_transcription` event to pick the right entities and `tag`.
 
+### Example: describe the visitor, detect parcels and recognise faces
+
+The integration provides the photo of the visitor while the panel is still ringing, so other tools can look at it. These examples add what they see to the notification of the [first example](#example-doorbell-notification-with-photo-answer-and-open-door-buttons), and can also speak through the panel.
+
+| Example | What you need besides this integration | Where the photo goes |
+|---|---|---|
+| 1) Describe the visitor, detect a parcel | An AI integration with [AI Task](https://www.home-assistant.io/integrations/ai_task/) that accepts images (Google Gemini, OpenAI, Ollama…) | To that provider; it stays at home with a local model |
+| 2) Detect objects without a cloud | An object detector of your own with an HTTP API | Stays at home |
+| 3) Recognise faces | [DeepFace](https://github.com/serengil/deepface) in a Docker container | Stays at home |
+
+Before you start:
+- The photo arrives ~3-4 s after the ring, and analysing it takes from under a second (local detector) to several seconds (AI). If someone answers first, there may be no photo.
+- **Faces are personal data.** Add only people who agree, and check what the law says where you live, also about sending photos of visitors to a cloud provider.
+
+All of them use this script, which updates the notification without ringing again and keeps its buttons (they are handled by the first example). Add it in **Settings → Automations & Scenes → Scripts → Create script → Edit in YAML** and check that its entity ID is `script.doorbell_update_notification`:
+
+```yaml
+alias: "Doorbell update notification"
+mode: queued
+fields:
+  message:
+    required: true
+    selector:
+      text:
+sequence:
+  - variables:
+      doors:  # AccessDoorKey -> button that opens that door
+        GENERAL: button.a32_exterior_open_door
+        ZERO: button.a32_interior_open_door
+      button: "{{ doors.get(state_attr('event.a32_doorbell', 'clave_puerta'), '') }}"
+      door: "{{ state_attr('event.a32_doorbell', 'puerta') | default('unknown', true) | lower }}"
+      call_screen: "/?more-info-entity-id=camera.a32_live_camera"
+  - condition: template  # door already opened in this call: keep that notification
+    value_template: >-
+      {{ not button
+         or as_timestamp(states(button), 0) < as_timestamp(states('event.a32_doorbell'), 0) }}
+  - action: notify.mobile_app_my_phone
+    data:
+      title: "🔔 Someone at the {{ door }} door"
+      message: "{{ message }}"
+      data:
+        tag: fermax_a32  # same tag: replaces the doorbell notification
+        channel: Doorbell
+        importance: high
+        priority: high
+        ttl: 0
+        alert_once: true
+        image: "/api/image_proxy/image.a32_last_visitor?t={{ now().timestamp() | int }}"
+        clickAction: "{{ call_screen }}"
+        url: "{{ call_screen }}"
+        actions: >-
+          {{ [{'action': 'URI', 'title': '📞 Answer', 'uri': call_screen}]
+             + ([{'action': 'FERMAX_OPEN:' ~ button, 'title': 'Open ' ~ door}] if button else [])
+             + [{'action': 'FERMAX_REPLY_A32', 'title': '💬 Reply',
+                 'behavior': 'textInput', 'textInputButtonTitle': 'Say it'}] }}
+```
+
+**1) Describe the visitor with AI and, if it is a parcel and nobody is home, say where to leave it**
+
+```yaml
+alias: "Doorbell: describe the visitor"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: image.a32_last_visitor
+    not_from: unavailable
+conditions:
+  - condition: template  # live photo of a call that is ringing now
+    value_template: >-
+      {{ state_attr('camera.a32_live_camera', 'sonando')
+         and trigger.to_state.attributes.origen == 'directo' }}
+actions:
+  - action: ai_task.generate_data  # add entity_id to use another AI than the default one
+    data:
+      task_name: Doorbell visitor
+      instructions: >-
+        This photo was taken by the intercom at the street door when someone rang.
+        Describe only what you see. Do not guess names.
+      structure:
+        description:
+          description: Who is there and what they carry, in one short sentence
+          required: true
+          selector:
+            text:
+        people:
+          description: Number of people in the photo
+          required: true
+          selector:
+            number:
+        parcel:
+          description: True only if a parcel or a delivery uniform is clearly visible
+          required: true
+          selector:
+            boolean:
+      attachments:
+        media_content_id: media-source://image/image.a32_last_visitor
+        media_content_type: image/jpeg
+    response_variable: ai
+  - action: script.doorbell_update_notification
+    data:
+      message: "{{ '📦 ' if ai.data.parcel else '' }}{{ ai.data.description }}"
+  # From here on, optional: speak to the courier when nobody is home
+  - condition: template
+    value_template: "{{ ai.data.parcel }}"
+  - condition: numeric_state
+    entity_id: zone.home
+    below: 1
+  - condition: state  # nobody answered in the meantime
+    entity_id: camera.a32_live_camera
+    attribute: sonando
+    state: true
+  - action: fermax_blue.say
+    target:
+      entity_id: camera.a32_live_camera
+    data:
+      message: "Hello. Please leave the parcel with the concierge. Thank you."
+  - delay: 15  # the message and some time for the visitor to reply
+  - condition: state  # do not hang up on someone talking from the camera
+    entity_id: camera.a32_live_camera
+    attribute: mirando
+    state: false
+  - action: button.press
+    target:
+      entity_id: button.a32_hang_up
+```
+
+Do not run the optional part together with the [automatic reply when nobody is home](#example-automatic-replies-and-what-the-visitor-says-in-the-notification): both would speak in the same call. And do not let the AI open the door: anyone can carry a box.
+
+**2) Detect objects at home, without a cloud**
+
+Home Assistant has no object detector of its own. If you run one (for example a YOLO model behind a small web service) that can read the `/media` folder, call it with a `rest_command`. This example expects an answer like `{"summary": "1 person, 1 parcel"}`; adapt the URL and the field to yours. In `configuration.yaml`:
+
+```yaml
+rest_command:
+  detect_objects:
+    url: "http://my-detector.local:8099/detect?file=fermax_a32.jpg"
+    timeout: 10
+```
+
+```yaml
+alias: "Doorbell: objects in the photo"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: image.a32_last_visitor
+    not_from: unavailable
+conditions:
+  - condition: template  # live photo of a call that is ringing now
+    value_template: >-
+      {{ state_attr('camera.a32_live_camera', 'sonando')
+         and trigger.to_state.attributes.origen == 'directo' }}
+actions:
+  - action: image.snapshot
+    target:
+      entity_id: image.a32_last_visitor
+    data:
+      filename: /media/fermax_a32.jpg
+  - action: rest_command.detect_objects
+    response_variable: detector
+  - condition: template
+    value_template: "{{ detector.status == 200 and detector.content.summary | default('') != '' }}"
+  - action: script.doorbell_update_notification
+    data:
+      message: "{{ detector.content.summary }}"
+```
+
+**3) Recognise a face and say who it is**
+
+[DeepFace](https://github.com/serengil/deepface) compares two photos and says how different the faces are. Run it on a computer of your network (the image is for amd64 and uses ~600 MB of memory), with a key of your own:
+
+```yaml
+services:
+  deepface:
+    image: serengil/deepface:latest
+    restart: unless-stopped
+    environment:
+      DEEPFACE_AUTH_TOKEN: YOUR_KEY
+    volumes:
+      - ./weights:/root/.deepface  # keeps the downloaded models
+    ports:
+      - "5000:5000"
+```
+
+In the Home Assistant configuration folder, create `faces` with:
+- One photo per person, with only their face: `anna.jpg`, `bob.jpg`… A photo taken by the panel itself works better than a portrait.
+- `deepface.header`, a text file with one line: `Authorization: Bearer YOUR_KEY`. This way the key does not appear in the configuration.
+
+In `configuration.yaml`, and then restart Home Assistant:
+
+```yaml
+shell_command:
+  compare_face: >-
+    curl -s -m 20 -H @/config/faces/deepface.header
+    -F "img1=@/media/fermax_a32.jpg" -F "img2=@/config/faces/{{ person }}.jpg"
+    -F model_name=Facenet512 -F detector_backend=yunet
+    http://my-deepface.local:5000/verify
+```
+
+```yaml
+alias: "Doorbell: known faces"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: image.a32_last_visitor
+    not_from: unavailable
+conditions:
+  - condition: template  # live photo of a call that is ringing now
+    value_template: >-
+      {{ state_attr('camera.a32_live_camera', 'sonando')
+         and trigger.to_state.attributes.origen == 'directo' }}
+actions:
+  - variables:
+      people: ["anna", "bob"]  # names of the photos in /config/faces
+      max_distance: 0.3  # 0 = same photo; lower is stricter. Set it with your own photos
+      name: ""
+  - action: image.snapshot
+    target:
+      entity_id: image.a32_last_visitor
+    data:
+      filename: /media/fermax_a32.jpg
+  - repeat:  # one person after another, until one matches
+      sequence:
+        - action: shell_command.compare_face
+          data:
+            person: "{{ people[repeat.index - 1] }}"
+          response_variable: api
+        - variables:
+            name: >-
+              {{ people[repeat.index - 1]
+                 if (api.stdout | from_json(default={})).get('distance', 1) <= max_distance else '' }}
+      until: "{{ name != '' or repeat.index >= people | count }}"
+  - condition: template
+    value_template: "{{ name != '' }}"
+  - action: script.doorbell_update_notification
+    data:
+      message: "🙂 It looks like {{ name }}"
+```
+
+If there is no face, nobody matches or DeepFace does not answer, nothing happens: the normal notification stays as it was. The first comparison after installing DeepFace fails or takes long, because it downloads the models (~190 MB). After that, each person takes about 1-2 s.
+
+**Opening the door by face.** A printed photo or a phone screen can fool face recognition, so never use it as the only key. Looking down, backlight and movement also make it fail often: keep another way to get in. If you still want it, add these actions to the end of the automation above. They open the door only if that person's phone is arriving home too, and then welcome them:
+
+```yaml
+  - condition: template  # second check: that person's phone has just arrived or is very near
+    value_template: >-
+      {% set phone = {'anna': 'device_tracker.anna_phone'}.get(name, '') %}
+      {% set near = distance(phone) if phone and has_value(phone) else none %}
+      {{ phone != '' and has_value(phone)
+         and (now() - states[phone].last_changed < timedelta(minutes=5)
+              if is_state(phone, 'home') else near is number and near < 0.3) }}
+  - condition: state  # still ringing: nobody answered and the visitor has not left
+    entity_id: camera.a32_live_camera
+    attribute: sonando
+    state: true
+  - action: button.press
+    target:
+      entity_id: button.a32_exterior_open_door
+  - action: fermax_blue.say
+    target:
+      entity_id: camera.a32_live_camera
+    data:
+      message: "Welcome home"
+  - delay: 4
+  - condition: state
+    entity_id: camera.a32_live_camera
+    attribute: mirando
+    state: false
+  - action: button.press
+    target:
+      entity_id: button.a32_hang_up
+```
+
+- `anna` is the name of the photo, and the tracker must be the one of the Home Assistant app on her phone, with location allowed. `0.3` is in km (or miles, depending on your unit system).
+- A phone that is already at home does not open: otherwise a photo of somebody who is inside would be enough. During the 5 minutes after Home Assistant restarts, phones at home also count as just arrived.
+
 > Tip: configure the integration with a **guest user** of your installation, since Home Assistant becomes one more push destination of that user.
 
 ## Device Structure

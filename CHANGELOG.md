@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Transcription** of the visitor in calls answered by Home Assistant (`switch.*_transcribe_calls`, off by default): `sensor.*_transcript` and the `fermax_blue_transcription` event, using the speech-to-text engine of the preferred Assist pipeline. Home Assistant's own messages are not transcribed.
 - README: doorbell notification example with an **Answer** button that opens the call screen.
 - README: **💬 Reply** button in the doorbell notification (typed text said at the panel), automatic replies (nobody home, "who is it?") and what the visitor says added to the notification.
+- README: examples that look at the photo of the visitor: description and parcels with AI, object detection at home and face recognition.
 - Camera attributes `sonando` and `descolgada` documented, and new `mirando` (beta.6): somebody has the camera open. The automatic reply example of the README uses it to hang up without cutting off someone who is talking.
 
 ### Changed
