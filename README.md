@@ -88,6 +88,11 @@ Each monitor gets these entities (IDs shown for a monitor named `A32`). Since v3
 
 Home Assistant can take the doorbell call like the Fermax app does: see the visitor, answer, talk, open the door and hang up.
 
+> [!IMPORTANT]
+> **To talk from the camera you must turn on a Home Assistant preview (beta) feature.** It is off by default: go to **Settings → System → Labs** and turn on **Two-way audio** (Home Assistant 2026.12 or later). Without it there is no **Start talking** button. Home Assistant says it is still in development and may change. It also needs HTTPS: see [Requirements](#call-requirements).
+>
+> You do not need it to see and hear the panel, or for the `fermax_blue.say` and `fermax_blue.send_audio` actions.
+
 | Entity | What it does |
 |---|---|
 | `camera.a32_live_camera` | Live video and audio of the panel. Opening it while it rings shows the visitor; opening it when nobody rings wakes the panel (like "auto-on" in the app). With two-way audio on, the **Start talking** button answers the call. Attributes: `sonando` (a call is ringing), `descolgada` (answered by Home Assistant), `mirando` (somebody has the camera open). |
@@ -110,7 +115,8 @@ data:
 
 Closing the camera leaves the call: 5 s after the last viewer closes it, Home Assistant leaves the room (an answered call is hung up), instead of staying until the ring or the conversation times out.
 
-Requirements:
+#### Call requirements
+
 - **go2rtc** (included in Home Assistant with `default_config`), for the live video in the browser and the app.
 - **Talking from the camera:** Home Assistant **2026.12+** with **Settings → System → Labs → Two-way audio** turned on, and Home Assistant opened over **HTTPS** (browsers and the apps only give the microphone to secure connections; Home Assistant Cloud or your own certificate both work). A local `http://` address is not enough, also in the app at home: see [Cannot talk to the panel](#cannot-talk-to-the-panel-no-start-talking-button-or-a-microphone-error).
 - **Transcription:** a speech-to-text engine in your preferred Assist pipeline (**Settings → Voice assistants**), e.g. Home Assistant Cloud or Whisper. Tell visitors their voice may be transcribed where the law requires it.
