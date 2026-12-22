@@ -15,6 +15,17 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Transcription**: what the visitor says, as text, using the speech-to-text engine of your Assist pipeline
 - **Marketplace Compatible**: Can be installed and updated through the Home Assistant Marketplace (formerly HACS)
 
+## What's New in 3.0.0
+
+> 3.0.0 is still in beta. The latest stable version is 2.2.2.
+
+- **Answer the doorbell from Home Assistant**: see the visitor live, talk, open the door and hang up
+- **Voice messages**: the panel says a text or plays an audio file, also from automations
+- **Transcription** of what the visitor says
+- **Check your automations if you come from 2.2.x**: entity IDs are now in English, and **Enable calls** replaces **Mute calls** and works the other way round
+
+[Full 3.0.0 changelog](changelogs/3.0.0.md) · [All versions](CHANGELOG.md)
+
 ## Installation
 
 ### Marketplace (Recommended)
@@ -94,9 +105,9 @@ automation:
           entity_id: button.main_door_open_door
 ```
 
-### Doorbell entities (v2.2.0+)
+### Doorbell entities
 
-Each monitor gets these entities (IDs shown for a monitor named `A32`). Since v3.0.0 the entity IDs are in English whatever the language of Home Assistant, so automations work the same everywhere; the names you see stay translated. Installs that had Spanish IDs (`event.a32_timbre`, `image.a32_ultima_visita`…) are renamed automatically; IDs you changed yourself are kept.
+Each monitor gets these entities (IDs shown for a monitor named `A32`). The IDs are in English whatever the language of Home Assistant, so automations work the same everywhere; the names you see are translated.
 
 | Entity | What it does |
 |---|---|
@@ -661,7 +672,7 @@ If there is no face, nobody matches or DeepFace does not answer, nothing happens
 
 ## Device Structure
 
-The integration creates the following device hierarchy with enhanced naming (v2.0.0+):
+The integration creates the following device hierarchy with these names:
 
 ```
 Fermax Blue Home
@@ -673,7 +684,7 @@ Fermax Blue Home
     └── Telefonillo Casa 2 Portero Open Door (Button)
 ```
 
-### Enhanced Device Naming (v2.0.0)
+### Device Naming
 
 - **Device Names**: Each intercom/telefonillo is identified by its configured name
 - **Button Names**: Format is "Device Name Door Name Open Door" 
