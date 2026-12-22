@@ -10,18 +10,39 @@ A custom Home Assistant integration for controlling Fermax Blue intercom doors t
 - **Real-time Doorbell**: Event entity fired the moment someone rings, with the door (exterior/interior)
 - **Visitor Photo**: Image entity with a frame of the live video, ~3-4 s after the ring
 - **Mute Calls**: Switch to stop calls reaching Home Assistant (e.g. at night)
-- **HACS Compatible**: Can be installed and updated through HACS
+- **Marketplace Compatible**: Can be installed and updated through the Home Assistant Marketplace (formerly HACS)
 
 ## Installation
 
-### HACS (Recommended)
+### Marketplace (Recommended)
 
-1. In HACS, go to "Integrations"
-2. Click the three dots in the top right corner
-3. Select "Custom repositories"
-4. Add `https://github.com/ralona/fermax-blue-hass` as an Integration
-5. Click "Install"
-6. Restart Home Assistant
+Since Home Assistant **2026.11**, HACS is built into Home Assistant and is called the **Marketplace**. There is nothing to install first. If you used HACS, Home Assistant moves what you had installed, this integration included, to the Marketplace by itself.
+
+This integration is not in the Marketplace catalog, so you add it from its link. For that, the Marketplace asks you to connect a (free) GitHub account the first time.
+
+[![Open this repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ralona&repository=fermax-blue-hass&category=integration)
+
+Use the button above, or do it by hand:
+
+1. Go to **Settings** → **Marketplace** (administrators only). The first time, read and accept the warning about community content.
+2. In the top right corner, select **Add from link**
+3. In **GitHub link**, enter `https://github.com/ralona/fermax-blue-hass` and select **Add**. If it asks you to connect GitHub, follow the steps on the screen. If it asks for the **Type**, choose **Integration**.
+4. Open **Fermax Blue** in the list (the one from `ralona/fermax-blue-hass`: the catalog has another project with a similar name), select **Install**, check the version and select **Install** again
+5. If Home Assistant asks for a restart (**Settings** → **System** → **Repairs**), restart it
+6. Continue with [Configuration](#configuration)
+
+**Updates** appear in **Settings** → **Updates**. Restart Home Assistant after each one.
+
+**Pre-releases (betas):** the Marketplace only offers stable versions by default. To install a beta, open the page of the repository, select the three dots menu → **Install another version** and choose it. To also be offered new betas as updates, go to **Settings** → **Devices & services** → **Marketplace** → **Fermax Blue**, enable the **Pre-release** entity (it is disabled by default) and turn it on.
+
+### HACS (Home Assistant 2026.10 or older)
+
+The Marketplace does not exist in these versions; use [HACS](https://hacs.xyz/):
+
+1. Open HACS, click the three dots in the top right corner and select **Custom repositories**
+2. Add `https://github.com/ralona/fermax-blue-hass` with the type **Integration**
+3. Search for "Fermax Blue" in HACS, open it and click **Download**
+4. Restart Home Assistant
 
 ### Manual Installation
 
