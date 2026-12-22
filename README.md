@@ -30,7 +30,7 @@ Use the button above, or do it by hand:
 1. Go to **Settings** → **Marketplace** (administrators only). The first time, read and accept the warning about community content.
 2. In the top right corner, select **Add from link**
 3. In **GitHub link**, enter `https://github.com/ralona/fermax-blue-hass` and select **Add**. If it asks you to connect GitHub, follow the steps on the screen. If it asks for the **Type**, choose **Integration**.
-4. Open **Fermax Blue** in the list, select **Install**, check the version and select **Install** again
+4. Open **Fermax Blue** in the list (the one from `ralona/fermax-blue-hass`: the catalog has another project with a similar name), select **Install**, check the version and select **Install** again
 5. If Home Assistant asks for a restart (**Settings** → **System** → **Repairs**), restart it
 6. Continue with [Configuration](#configuration)
 
