@@ -74,6 +74,9 @@ class FakePushClient:
 
     def __init__(self, callback, *args, **kwargs):
         self.callback = callback
+        self.tasks = []
+        self.persistent_ids = []
+        self.credentials = None
         FakePushClient.instance = self
 
     async def checkin_or_register(self):
@@ -84,6 +87,9 @@ class FakePushClient:
 
     async def stop(self):
         return None
+
+    def is_started(self):
+        return True
 
     def push(self, data: dict, persistent_id: str = "0:1%abc"):
         self.callback({"data": data}, persistent_id, None)

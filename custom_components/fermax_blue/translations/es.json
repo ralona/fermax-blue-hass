@@ -20,6 +20,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "aviso_llamadas": {
+        "name": "Aviso de llamadas"
+      }
+    },
     "event": {
       "timbre": {
         "name": "Timbre",

@@ -116,6 +116,7 @@ Each monitor gets these entities (IDs shown for a monitor named `A32`). The IDs 
 | `event.a32_doorbell` | Fires **the moment someone rings** (`ring`) and when the call ends (`fin_llamada`). Attributes: `puerta` (door name, e.g. Exterior/Interior), `clave_puerta` (door key: `GENERAL`, `ZERO`…), `id_llamada` and, on `fin_llamada`, `perdida` (missed). |
 | `image.a32_last_visitor` | Photo of the visitor taken from the **live video while it rings** (~3-4 s after the ring). Attributes: `puerta`, `origen` (`directo` or `registro`), `segundos_tras_timbre`. |
 | `switch.a32_enable_calls_in_home_assistant` | On: calls reach Home Assistant. Turn it off to stop them (e.g. at night); the monitor and phones keep ringing. Each monitor has its own switch: with two intercoms, turn it off only for the one you do not want notifications from. |
+| `binary_sensor.fermax_blue_doorbell_connection` | On while Home Assistant is connected to the service that delivers the calls (one per account, not per monitor). See [Doorbell Stops Working](#doorbell-stops-working). |
 | `button.a32_<door>_open_door` | Opens that door. During a call answered in Home Assistant it opens the door of that call. |
 
 ### Calls in Home Assistant (v3.0.0+)
@@ -207,6 +208,27 @@ Fermax Blue Home
 - Check your internet connection
 - Verify that Fermax Blue services are operational
 - Look at Home Assistant logs for detailed error messages
+
+### Doorbell Stops Working
+
+Calls arrive through a permanent connection to Google's push service. If it goes down and does not come back by itself, the integration connects again after 2 minutes, then with longer waits (up to 5 minutes) while it keeps failing.
+
+`binary_sensor.fermax_blue_doorbell_connection` shows whether it is connected, and its attribute `reconexiones` how many times the integration had to bring it back since it was loaded. To get a notice when it stays down:
+
+```yaml
+alias: Doorbell connection lost
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.fermax_blue_doorbell_connection
+    to: "off"
+    for: "00:15:00"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      message: "Home Assistant has not been receiving doorbell calls for 15 minutes."
+```
+
+The sensor watches the connection, not Fermax: if it is on and rings do not arrive, check `switch.*_enable_calls_in_home_assistant`.
 
 ### Cannot Talk to the Panel (no "Start talking" button, or a microphone error)
 

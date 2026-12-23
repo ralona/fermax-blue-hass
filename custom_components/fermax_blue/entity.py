@@ -25,6 +25,7 @@ ENTITY_NAMES: dict[str, tuple[str, str]] = {
     "colgar": ("Hang up", "Colgar"),
     "volumen_placa": ("Voice volume at the panel", "Volumen en la placa"),
     "transcripcion": ("Transcript", "Transcripción"),
+    "aviso_llamadas": ("Doorbell connection", "Aviso de llamadas"),
 }
 # unique_id ending -> translation_key
 _UNIQUE_ID_KEYS: dict[str, str] = {

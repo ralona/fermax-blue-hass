@@ -36,6 +36,7 @@ FIREBASE_PACKAGE: Final = "com.fermax.blue.app"
 # Dispatcher signals: f"{SIGNAL_x}_{entry_id}"
 SIGNAL_CALL: Final = f"{DOMAIN}_call"
 SIGNAL_PHOTO: Final = f"{DOMAIN}_photo"
+SIGNAL_PUSH: Final = f"{DOMAIN}_push"  # the push connection went up or down
 
 EVENT_CALL: Final = "ring"  # required by EventDeviceClass.DOORBELL
 EVENT_CALL_END: Final = "fin_llamada"

@@ -20,6 +20,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "aviso_llamadas": {
+        "name": "Doorbell connection"
+      }
+    },
     "event": {
       "timbre": {
         "name": "Doorbell",

@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
@@ -24,8 +24,8 @@ from .push import FermaxPushListener
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
-    Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE, Platform.NUMBER,
-    Platform.SENSOR, Platform.SWITCH,
+    Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CAMERA, Platform.EVENT, Platform.IMAGE,
+    Platform.NUMBER, Platform.SENSOR, Platform.SWITCH,
 ]
 DATA_WEBRTC_TOKENS = "webrtc_tokens"
 PUSH_RETRY_SECONDS = 120
@@ -73,14 +73,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN][f"{entry.entry_id}_push"] = listener
     except Exception as err:  # noqa: BLE001
         # Usually a network hiccup at startup (Google check-in): the door buttons
-        # work meanwhile, and a reload in a while brings the doorbell back
+        # work meanwhile. Reload only once it works, so the entities do not flicker
         _LOGGER.warning(
             "Fermax Blue: real-time doorbell unavailable (%s); retrying in %d s", err, PUSH_RETRY_SECONDS
         )
+
+        async def _retry_push(_now: datetime) -> None:
+            try:
+                await listener.async_register()
+            except Exception as retry_err:  # noqa: BLE001
+                _LOGGER.debug("Real-time doorbell still unavailable: %s", retry_err)
+                return
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
         entry.async_on_unload(
-            async_call_later(
-                hass, PUSH_RETRY_SECONDS,
-                lambda _now: hass.config_entries.async_schedule_reload(entry.entry_id),
+            async_track_time_interval(
+                hass, _retry_push, timedelta(seconds=PUSH_RETRY_SECONDS), cancel_on_shutdown=True
             )
         )
     else:

@@ -353,7 +353,7 @@ class FermaxBlueIntegration:
         first_pairing = self.pairings[0]
         return {
             "id": first_pairing.get("id", "unknown"),
-            "name": first_pairing.get("home", "Fermax Blue Home"),
+            "name": first_pairing.get("home") or "Fermax Blue Home",  # Fermax may send null
             "address": first_pairing.get("address", ""),
         }
 

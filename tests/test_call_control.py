@@ -242,7 +242,10 @@ async def test_push_failure_retries_later_and_keeps_doors(hass: HomeAssistant):
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
     with ExitStack() as stack:
-        stack.enter_context(patch.object(FakePushClient, "checkin_or_register", AsyncMock(side_effect=TimeoutError)))
+        # Fails at startup and once more; the second retry works
+        stack.enter_context(patch.object(
+            FakePushClient, "checkin_or_register", AsyncMock(side_effect=[TimeoutError, TimeoutError, "fcm-token"])
+        ))
         reload = stack.enter_context(patch.object(hass.config_entries, "async_schedule_reload"))
         entry = MockConfigEntry(domain=DOMAIN, data={"email": "a@b.c", "password": "x"}, unique_id="a@b.c")
         entry.add_to_hass(hass)
@@ -254,6 +257,9 @@ async def test_push_failure_retries_later_and_keeps_doors(hass: HomeAssistant):
         assert not hass.states.async_all("camera")
         reload.assert_not_called()
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=130))
+        await hass.async_block_till_done()
+        reload.assert_not_called()  # still down: the doors do not flicker
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=260))
         await hass.async_block_till_done()
         reload.assert_called_once_with(entry.entry_id)
 

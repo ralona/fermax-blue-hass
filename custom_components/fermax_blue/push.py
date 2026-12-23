@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import time
 import uuid
@@ -16,9 +17,10 @@ from typing import Any
 
 from firebase_messaging import FcmPushClient, FcmRegisterConfig
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -32,6 +34,7 @@ from .const import (
     FIREBASE_SENDER_ID,
     SIGNAL_CALL,
     SIGNAL_PHOTO,
+    SIGNAL_PUSH,
 )
 from .fermax_integration import FermaxBlueIntegration
 from .live import async_grab_frame, async_live_available
@@ -45,6 +48,13 @@ PHOTO_POLL_INTERVAL = 3.0       # s, while ringing
 PHOTO_POLL_AFTER_END = 1.5      # s, after CallEnd
 PHOTO_ATTEMPTS_AFTER_END = 10   # ~15 s
 CALL_MAX_SECONDS = 150          # GlobalTimeout (120 s) + margin
+# firebase-messaging gives up for good after a few failures in a row (about 3 min
+# without network, 3 errors, a login nobody answers), so the listener watches it.
+WATCH_INTERVAL = timedelta(seconds=10)
+RECONNECT_WAIT = timedelta(minutes=2)       # down this long: start the client again
+RECONNECT_WAIT_MAX = timedelta(minutes=5)   # the wait doubles after each failed try
+RECONNECTS_BEFORE_CHECKIN = 2   # then also check in with Google, as at startup
+CLIENT_STOP_TIMEOUT = 5         # s
 SENSITIVE_KEYS = {"FermaxToken", "fermaxOauthToken", "appToken", "token"}
 
 
@@ -104,13 +114,35 @@ class FermaxPushListener:
         self._client: FcmPushClient | None = None
         self._rooms: dict[str, dict[str, Any]] = {}  # RoomId -> call info, for CallEnd
         self._tasks: set[asyncio.Task] = set()
+        self.connected = False  # calls can reach Home Assistant right now
+        self.reconnections = 0  # times the watchdog brought the connection back
+        self._unsub_watch: CALLBACK_TYPE | None = None
+        self._waiting_since: datetime | None = None  # down (or last retried) since
+        self._retries = 0  # in the current outage
+        self._reconnecting = False
         self.live = False  # live-video snapshot available (optional WebRTC stack)
         self.controls: dict[str, Any] = {}  # device_id -> FermaxCallControl (live view, talk-back)
 
     async def async_start(self) -> None:
-        self._stored = await self._store.async_load() or {}
-        self._stored.setdefault("app_id", uuid.uuid4().hex[:22])
+        await self.async_register()
+        await self._client.start()
+        self._unsub_watch = async_track_time_interval(
+            self.hass, self._watch_connection, WATCH_INTERVAL, cancel_on_shutdown=True
+        )
+        _LOGGER.info("Fermax Blue: listening for doorbell calls")
+        self._spawn(self._enable_live())
 
+    async def async_register(self) -> None:
+        """Get the push token from Google and give it to Fermax, without listening yet."""
+        if not self._stored:
+            self._stored = await self._store.async_load() or {}
+            self._stored.setdefault("app_id", uuid.uuid4().hex[:22])
+        self._client = self._new_client()
+        self.fcm_token = await self._client.checkin_or_register()
+        await self.integration.register_app_token(self._stored["app_id"], self.fcm_token)
+        await self._store.async_save(self._stored)
+
+    def _new_client(self) -> FcmPushClient:
         config = FcmRegisterConfig(
             project_id=FIREBASE_PROJECT_ID,
             app_id=FIREBASE_APP_ID,
@@ -118,20 +150,74 @@ class FermaxPushListener:
             messaging_sender_id=FIREBASE_SENDER_ID,
             bundle_id=FIREBASE_PACKAGE,
         )
-        self._client = FcmPushClient(
+        old = self._client
+        client = FcmPushClient(
             self._on_push,
             config,
-            self._stored.get("credentials"),
+            (old and old.credentials) or self._stored.get("credentials"),
             self._on_credentials,
+            # Already handled but maybe not confirmed to Google: do not get them again
+            received_persistent_ids=list(old.persistent_ids) if old else None,
             http_client_session=async_get_clientsession(self.hass),
         )
-        self._client._decrypt_raw_data = _decrypt_push  # see _decrypt_push
-        self.fcm_token = await self._client.checkin_or_register()
-        await self.integration.register_app_token(self._stored["app_id"], self.fcm_token)
-        await self._store.async_save(self._stored)
-        await self._client.start()
-        _LOGGER.info("Fermax Blue: listening for doorbell calls")
-        self._spawn(self._enable_live())
+        client._decrypt_raw_data = _decrypt_push  # see _decrypt_push
+        return client
+
+    @callback
+    def _watch_connection(self, now: datetime) -> None:
+        """Start the push client again when it has been down for a while."""
+        if self._reconnecting:
+            return
+        client = self._client
+        if client.is_started() and not any(task.done() for task in client.tasks):
+            if self._retries:
+                self.reconnections += 1
+                _LOGGER.info("Fermax Blue: listening for doorbell calls again")
+            self._waiting_since = None
+            self._retries = 0
+            self._set_connected(True)
+            return
+        self._set_connected(False)
+        if self._waiting_since is None:
+            self._waiting_since = now  # the client may still recover by itself
+        elif now - self._waiting_since >= min(RECONNECT_WAIT * 2**self._retries, RECONNECT_WAIT_MAX):
+            self._waiting_since = now
+            self._reconnecting = True
+            self._spawn(self._reconnect())
+
+    async def _reconnect(self) -> None:
+        _LOGGER.log(
+            logging.DEBUG if self._retries else logging.WARNING,
+            "Fermax Blue: the doorbell connection is down; connecting again",
+        )
+        self._retries += 1
+        try:
+            await self._stop_client()
+            if self._retries > RECONNECTS_BEFORE_CHECKIN:
+                await self.async_register()
+            else:
+                self._client = self._new_client()
+            await self._client.start()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not restart the push client: %s", err)
+        finally:
+            self._reconnecting = False
+
+    @callback
+    def _set_connected(self, connected: bool) -> None:
+        if connected != self.connected:
+            self.connected = connected
+            async_dispatcher_send(self.hass, f"{SIGNAL_PUSH}_{self.entry_id}")
+
+    async def _stop_client(self) -> None:
+        """Stop the client and wait for its tasks, so two never listen at once."""
+        if not self._client or not (tasks := list(self._client.tasks)):
+            return  # never started: its stop() would fail
+        with contextlib.suppress(Exception):
+            await self._client.stop()
+        for task in tasks:
+            task.cancel()  # stop() does nothing when the client shut itself down
+        await asyncio.wait(tasks, timeout=CLIENT_STOP_TIMEOUT)
 
     async def _enable_live(self) -> None:
         self.live = await async_live_available(self.hass)
@@ -139,10 +225,12 @@ class FermaxPushListener:
             control._notify()  # the camera and call buttons become available
 
     async def async_stop(self) -> None:
+        if self._unsub_watch:
+            self._unsub_watch()
+            self._unsub_watch = None
         for task in list(self._tasks):
             task.cancel()
-        if self._client:
-            await self._client.stop()
+        await self._stop_client()
 
     @callback
     def _on_credentials(self, credentials: dict) -> None:
